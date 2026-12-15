@@ -336,8 +336,11 @@ public class TravelTimeComputer {
                             request.inRoutingFareCalculator,
                             request.maxFare,
                             departureTime + request.maxTripDurationMinutes * FastRaptorWorker.SECONDS_PER_MINUTE);
+            // Start from the same access times as the time-only router, including any reached using on-demand
+            // services, rather than letting McRAPTOR run its own single-mode access search.
             McRaptorSuboptimalPathProfileRouter mcRaptorWorker = new McRaptorSuboptimalPathProfileRouter(network,
-                    request, null, null, listSupplier, InRoutingFareCalculator.getCollator(request));
+                    request, bestAccessOptions.getTimesByLegMode(), null, listSupplier,
+                    InRoutingFareCalculator.getCollator(request));
             mcRaptorWorker.route();
             transitTravelTimesToStops = mcRaptorWorker.getBestTimes();
         }

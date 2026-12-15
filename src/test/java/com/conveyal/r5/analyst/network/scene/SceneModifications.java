@@ -10,6 +10,7 @@ import com.conveyal.r5.analyst.WebMercatorExtents;
 import com.conveyal.r5.OneOriginResult;
 import com.conveyal.r5.analyst.cluster.RegionalTask;
 import com.conveyal.r5.analyst.decay.StepDecayFunction;
+import com.conveyal.r5.analyst.fare.InRoutingFareCalculator;
 import com.conveyal.r5.analyst.network.TestPointSetCache;
 import com.conveyal.r5.analyst.scenario.AddOnDemand;
 import com.conveyal.r5.analyst.scenario.Modification;
@@ -154,7 +155,7 @@ class SceneModifications {
     static int[] minutesTo (
           TransportNetwork network, Scene scene, double x, double y,
           EnumSet<LegMode> accessModes, EnumSet<LegMode> egressModes, double[]... xy) {
-        return minutes(network, scene, x, y, accessModes, egressModes, false, DEFAULT_BIKE_SPEED, xy);
+        return minutes(network, scene, x, y, accessModes, egressModes, false, DEFAULT_BIKE_SPEED, null, xy);
     }
 
     /// Like the walk-egress [#minutesTo] but with the given bike speed in meters per second, for
@@ -162,7 +163,7 @@ class SceneModifications {
     static int[] minutesTo (
           TransportNetwork network, Scene scene, double x, double y,
           EnumSet<LegMode> accessModes, float bikeSpeed, double[]... xy) {
-        return minutes(network, scene, x, y, accessModes, EnumSet.of(LegMode.WALK), false, bikeSpeed, xy);
+        return minutes(network, scene, x, y, accessModes, EnumSet.of(LegMode.WALK), false, bikeSpeed, null, xy);
     }
 
     /// Like [#minutesTo] but also using any scheduled transit in the network, with walk egress.
@@ -177,7 +178,7 @@ class SceneModifications {
     static int[] minutesByTransit (
           TransportNetwork network, Scene scene, double x, double y,
           EnumSet<LegMode> accessModes, EnumSet<LegMode> egressModes, double[]... xy) {
-        return minutes(network, scene, x, y, accessModes, egressModes, true, DEFAULT_BIKE_SPEED, xy);
+        return minutes(network, scene, x, y, accessModes, egressModes, true, DEFAULT_BIKE_SPEED, null, xy);
     }
 
     /// Like the [#minutesByTransit] with egress modes but with the given bike speed in meters per
@@ -185,8 +186,21 @@ class SceneModifications {
     static int[] minutesByTransit (
           TransportNetwork network, Scene scene, double x, double y,
           EnumSet<LegMode> accessModes, EnumSet<LegMode> egressModes, float bikeSpeed, double[]... xy) {
-        return minutes(network, scene, x, y, accessModes, egressModes, true, bikeSpeed, xy);
+        return minutes(network, scene, x, y, accessModes, egressModes, true, bikeSpeed, null, xy);
     }
+
+    /// Like the walk-egress [#minutesByTransit] but routing with the given fare calculator and fare limit, which
+    /// makes TravelTimeComputer use the multi-criteria (McRAPTOR) router instead of the time-only one.
+    static int[] minutesByTransitWithFares (
+          TransportNetwork network, Scene scene, double x, double y, EnumSet<LegMode> accessModes,
+          InRoutingFareCalculator fareCalculator, int maxFare, double[]... xy) {
+        FareLimit fareLimit = new FareLimit(fareCalculator, maxFare);
+        return minutes(network, scene, x, y, accessModes, EnumSet.of(LegMode.WALK), true, DEFAULT_BIKE_SPEED,
+              fareLimit, xy);
+    }
+
+    /// A fare calculator and the highest fare a rider will pay.
+    private record FareLimit (InRoutingFareCalculator calculator, int maxFare) { }
 
     /// The bike speed of a request that does not state one.
     private static final float DEFAULT_BIKE_SPEED = new RegionalTask().bikeSpeed;
@@ -199,7 +213,7 @@ class SceneModifications {
     private static int[] minutes (
           TransportNetwork network, Scene scene, double x, double y,
           EnumSet<LegMode> accessModes, EnumSet<LegMode> egressModes, boolean transit, float bikeSpeed,
-          double[]... xy) {
+          FareLimit fareLimit, double[]... xy) {
         RegionalTask task = new RegionalTask();
         task.bikeSpeed = bikeSpeed;
         task.date = Scene.SERVICE_DATE;
@@ -216,6 +230,10 @@ class SceneModifications {
         task.cutoffsMinutes = new int[] {60};
         task.decayFunction = new StepDecayFunction();
         task.monteCarloDraws = 10;
+        if (fareLimit != null) {
+            task.inRoutingFareCalculator = fareLimit.calculator();
+            task.maxFare = fareLimit.maxFare();
+        }
         task.recordTimes = true;
         WebMercatorExtents extents = WebMercatorExtents.forWgsEnvelope(network.streetLayer.envelope, DEFAULT_ZOOM);
         task.zoom = extents.zoom;
