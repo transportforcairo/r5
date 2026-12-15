@@ -1,0 +1,2 @@
+agency_id,route_id,route_short_name,route_type,continuous_pickup,continuous_drop_off
+A,R,1,3,,

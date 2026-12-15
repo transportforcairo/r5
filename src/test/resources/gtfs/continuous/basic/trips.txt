@@ -1,0 +1,4 @@
+route_id,service_id,trip_id,direction_id,shape_id
+R,S,T1,0,SH
+R,S,T2,0,SH
+R,S,T3,0,SH

@@ -1,0 +1,14 @@
+Contents:
+- one bus route R along a straight east-west street, with four stops A, B, C and D, about 430 m,
+  850 m and 430 m apart, and a straight shape SH from A to D.
+- routes.txt has continuous_pickup and continuous_drop_off columns, left blank (no continuous
+  stopping by default).
+- trips T1 (08:00) and T2 (08:20) allow continuous pick-up and drop-off on the middle hop, B to C,
+  through continuous_pickup = 0 and continuous_drop_off = 0 on stop B in stop_times.txt.
+- trip T3 (08:40) visits the same stops without continuous stopping.
+
+Expected behaviour:
+- T1 and T2 share one trip pattern, whose hop 1 (B to C) is flagged for continuous pick-up and
+  drop-off; T3 is in a second pattern with no continuous stopping.
+- The virtual-stop copy made by VirtualStopFeed replaces the continuous hop with ordinary stops
+  every 50 m or less, for comparison with native continuous stopping once routing supports it.
