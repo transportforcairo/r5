@@ -30,6 +30,10 @@ public class Route extends Entity { // implements Entity.Factory<Route>
     public String route_color;
     public String route_text_color;
     public URL route_branding_url;
+    /// Default for continuous_pickup and continuous_drop_off on every hop of the route's trips, overridden by values
+    /// in stop_times.txt. INT_MISSING if blank. See StopTime.continuousStopping().
+    public int    continuous_pickup = INT_MISSING;
+    public int    continuous_drop_off = INT_MISSING;
     public String feed_id;
 
     @Override
@@ -76,6 +80,8 @@ public class Route extends Entity { // implements Entity.Factory<Route>
             r.route_color = getStringField("route_color", false);
             r.route_text_color = getStringField("route_text_color", false);
             r.route_branding_url = getUrlField("route_branding_url", false);
+            r.continuous_pickup = getIntField("continuous_pickup", false, 0, 3, INT_MISSING);
+            r.continuous_drop_off = getIntField("continuous_drop_off", false, 0, 3, INT_MISSING);
             r.feed_id = feed.feedId;
             insertCheckingDuplicateKey(feed.routes, r, "route_id");
         }
@@ -99,6 +105,8 @@ public class Route extends Entity { // implements Entity.Factory<Route>
             writeStringField("route_color");
             writeStringField("route_text_color");
             writeStringField("route_branding_url");
+            writeStringField("continuous_pickup");
+            writeStringField("continuous_drop_off");
             endRecord();
         }
 
@@ -114,6 +122,8 @@ public class Route extends Entity { // implements Entity.Factory<Route>
             writeStringField(r.route_color);
             writeStringField(r.route_text_color);
             writeUrlField(r.route_branding_url);
+            writeIntField(r.continuous_pickup);
+            writeIntField(r.continuous_drop_off);
             endRecord();
         }
 

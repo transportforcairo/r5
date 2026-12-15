@@ -126,6 +126,13 @@ public class RemoveStops extends Modification {
         pattern.pickups = new PickDropType[newLength];
         pattern.dropoffs = new PickDropType[newLength];
         pattern.wheelchairAccessible = new BitSet(newLength);
+        // Hops change when stops are removed. Continuous stopping is not yet used in routing, so drop it rather than
+        // guess how merged hops should behave.
+        if (originalTripPattern.hasContinuousStopping()) {
+            LOG.warn("Continuous pick-up and drop-off are not kept on patterns with removed stops.");
+        }
+        pattern.continuousPickupHops = null;
+        pattern.continuousDropOffHops = null;
         // First, copy pattern-wide information for the stops to be retained, and record which stops are to be removed.
         boolean removeStop[] = new boolean[oldLength];
         for (int i = 0, j = 0; i < oldLength; i++) {

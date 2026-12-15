@@ -330,7 +330,7 @@ public class TransitLayer implements Serializable, Cloneable {
 
             TripPattern tripPattern = tripPatternForPatternId.get(patternId);
             if (tripPattern == null) {
-                tripPattern = new TripPattern(String.format("%s:%s", gtfs.feedId, route.route_id), stopTimes, indexForUnscopedStopId);
+                tripPattern = new TripPattern(String.format("%s:%s", gtfs.feedId, route.route_id), route, stopTimes, indexForUnscopedStopId);
                 // if we haven't seen the route yet _from this feed_ (as IDs are only feed-unique) create it.
                 {
                     if (!routeIndexForRoute.containsKey(trip.route_id)) {
