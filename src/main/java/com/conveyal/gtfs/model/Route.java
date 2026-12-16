@@ -34,6 +34,20 @@ public class Route extends Entity { // implements Entity.Factory<Route>
     /// in stop_times.txt. INT_MISSING if blank. See StopTime.continuousStopping().
     public int    continuous_pickup = INT_MISSING;
     public int    continuous_drop_off = INT_MISSING;
+
+    /// True on every route made by this version of the code; false on routes read back from a GTFS cache written
+    /// before the continuous stopping fields existed. See StopTime.continuous_fields_known.
+    public boolean continuous_fields_known = true;
+
+    /// @return continuous_pickup, or INT_MISSING if this route was cached before the field existed
+    public int continuousPickup () {
+        return continuous_fields_known ? continuous_pickup : INT_MISSING;
+    }
+
+    /// @return continuous_drop_off, or INT_MISSING if this route was cached before the field existed
+    public int continuousDropOff () {
+        return continuous_fields_known ? continuous_drop_off : INT_MISSING;
+    }
     public String feed_id;
 
     @Override

@@ -2,6 +2,7 @@ package com.conveyal.gtfs.continuous;
 
 import com.conveyal.gtfs.GTFSFeed;
 import com.conveyal.gtfs.model.Entity;
+import com.conveyal.gtfs.TripPatternKey;
 import com.conveyal.gtfs.model.Route;
 import com.conveyal.gtfs.model.StopTime;
 import com.conveyal.r5.transit.TransportNetwork;
@@ -145,6 +146,36 @@ public class ContinuousStoppingTest {
         TripPattern noRoute = new TripPattern("F:R", null, stopTimes, stopIndex);
         assertNull(noRoute.continuousPickupHops);
         assertEquals(bits(1), noRoute.continuousDropOffHops);
+    }
+
+    /// Stop times and routes read back from a GTFS cache written before the continuous stopping fields existed have
+    /// those fields at 0, which would mean "continuous stopping", and continuous_fields_known false. Such objects must
+    /// give patterns without continuous stopping, as they did before.
+    @Test
+    void objectsCachedBeforeTheFieldsExistedHaveNoContinuousStopping () {
+        Route route = new Route();
+        route.route_id = "R";
+        route.continuous_pickup = 0;
+        route.continuous_drop_off = 0;
+        route.continuous_fields_known = false;
+        List<StopTime> stopTimes = new ArrayList<>();
+        TObjectIntMap<String> stopIndex = new TObjectIntHashMap<>();
+        for (int s = 0; s < 3; s++) {
+            StopTime st = new StopTime();
+            st.stop_id = "S" + s;
+            st.stop_sequence = s + 1;
+            st.continuous_pickup = 0;
+            st.continuous_drop_off = 0;
+            st.continuous_fields_known = false;
+            stopTimes.add(st);
+            stopIndex.put(st.stop_id, s);
+        }
+        TripPattern pattern = new TripPattern("F:R", route, stopTimes, stopIndex);
+        assertFalse(pattern.hasContinuousStopping(), "Old cached values of 0 should not mean continuous stopping");
+        TripPatternKey key = new TripPatternKey(route);
+        stopTimes.forEach(key::addStopTime);
+        assertTrue(key.continuousPickups.forEach(code -> code == StopTime.NO_CONTINUOUS_STOPPING));
+        assertTrue(key.continuousDropOffs.forEach(code -> code == StopTime.NO_CONTINUOUS_STOPPING));
     }
 
     @Test
