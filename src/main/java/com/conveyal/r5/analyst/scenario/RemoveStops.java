@@ -133,6 +133,8 @@ public class RemoveStops extends Modification {
         }
         pattern.continuousPickupHops = null;
         pattern.continuousDropOffHops = null;
+        pattern.hopPointStops = null;
+        pattern.hopPointFractions = null;
         // First, copy pattern-wide information for the stops to be retained, and record which stops are to be removed.
         boolean removeStop[] = new boolean[oldLength];
         for (int i = 0, j = 0; i < oldLength; i++) {

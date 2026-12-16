@@ -52,12 +52,27 @@ public class TripPattern implements Serializable, Cloneable {
      * One bit per hop: bit h is set if riders may board anywhere along the hop from stop position h to h + 1 (GTFS
      * continuous_pickup 0, 2 or 3, after applying the route's default). Like pickups, codes 2 and 3 count as allowed.
      * Null if no hop of this pattern allows continuous pick-up, which is the case for most feeds.
-     * Not yet used in routing.
      */
     public BitSet continuousPickupHops;
 
     /** As continuousPickupHops, for alighting anywhere along a hop (GTFS continuous_drop_off). */
     public BitSet continuousDropOffHops;
+
+    /**
+     * Hop points: places along continuous hops where riders may board or alight between the scheduled stops. Element h
+     * holds the transit layer stop indexes of the hop points on the hop from stop position h to h + 1, in order along
+     * the hop, or is null if that hop has none. Hop points are stops in the transit layer (so they are linked to the
+     * street network, have transfers and egress tables like any stop) but appear in no pattern's stops array.
+     * Null if this pattern has no hop points. See ContinuousHopPoints.
+     */
+    public int[][] hopPointStops;
+
+    /**
+     * Parallel to hopPointStops: the fraction (0 to 1, exclusive) of the distance along the hop at which each hop
+     * point lies. Times at hop points are interpolated linearly between the scheduled departure from the hop's first
+     * stop and the arrival at its second stop, by this fraction.
+     */
+    public double[][] hopPointFractions;
 
     /** TripSchedules for all trips in this pattern, sorted in ascending order by time of departure from first stop. */
     public List<TripSchedule> tripSchedules = new ArrayList<>();
@@ -148,6 +163,29 @@ public class TripPattern implements Serializable, Cloneable {
     }
 
     /** @return true if riders may board or alight anywhere along at least one hop of this pattern. */
+    /** @return the stop indexes of the hop points on the hop from stop position hop to hop + 1, or null if none. */
+    public int[] hopPointsOnHop (int hop) {
+        return (hopPointStops == null) ? null : hopPointStops[hop];
+    }
+
+    /** @return whether riders may board at the hop points on the hop from stop position hop to hop + 1. */
+    public boolean continuousPickupOnHop (int hop) {
+        return continuousPickupHops != null && continuousPickupHops.get(hop);
+    }
+
+    /** @return whether riders may alight at the hop points on the hop from stop position hop to hop + 1. */
+    public boolean continuousDropOffOnHop (int hop) {
+        return continuousDropOffHops != null && continuousDropOffHops.get(hop);
+    }
+
+    /**
+     * Interpolate a time at a hop point, linearly by distance between the departure from the hop's first stop and the
+     * arrival at its second stop. Works for clock times and for the relative times of frequency trips alike.
+     */
+    public static int timeAtHopPoint (int departureFromFirstStop, int arrivalAtSecondStop, double fraction) {
+        return departureFromFirstStop + (int) Math.round(fraction * (arrivalAtSecondStop - departureFromFirstStop));
+    }
+
     public boolean hasContinuousStopping () {
         return continuousPickupHops != null || continuousDropOffHops != null;
     }

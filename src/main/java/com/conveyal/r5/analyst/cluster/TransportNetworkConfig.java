@@ -67,6 +67,13 @@ public class TransportNetworkConfig {
     public boolean saveShapes;
 
     /**
+     * The greatest distance in meters between consecutive places where riders may board or alight along a hop that
+     * allows continuous stopping (GTFS continuous_pickup or continuous_drop_off). Smaller values are more precise but
+     * add more hop points to the network. Null means the default in ContinuousHopPoints.
+     */
+    public Double continuousStopSpacingMeters;
+
+    /**
      * Whether to remove disconnected fragments ("islands") of the street network after loading OSM data. Islands
      * smaller than a fixed threshold (StreetLayer.MIN_SUBGRAPH_SIZE vertices, evaluated separately per street mode)
      * are stripped of their traversal permissions. The default is true, which is recommended for real-world data.

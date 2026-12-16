@@ -187,6 +187,9 @@ public class TransitLayer implements Serializable, Cloneable {
      * visualiations.*/
     public boolean saveShapes = false;
 
+    /// Greatest distance between hop points on hops with continuous stopping. See ContinuousHopPoints.
+    public double continuousStopSpacingMeters = ContinuousHopPoints.DEFAULT_SPACING_METERS;
+
     /** Map from feed ID to feed CRC32 to ensure that we can't apply scenarios to the wrong feeds */
     public Map<String, Long> feedChecksums = new HashMap<>();
 
@@ -212,6 +215,9 @@ public class TransitLayer implements Serializable, Cloneable {
     public TransitLayer (TransportNetworkConfig config) {
         if (config != null) {
             saveShapes = config.saveShapes;
+            if (config.continuousStopSpacingMeters != null) {
+                continuousStopSpacingMeters = config.continuousStopSpacingMeters;
+            }
         }
     }
 
@@ -263,6 +269,8 @@ public class TransitLayer implements Serializable, Cloneable {
 
         // These are temporary maps used only for grouping purposes.
         Map<String, TripPattern> tripPatternForPatternId = new HashMap<>();
+        // One trip of each pattern, whose shape gives the positions of the pattern's hop points (continuous stopping).
+        Map<TripPattern, String> exemplarTripForPattern = new HashMap<>();
         Multimap<String, TripSchedule> tripsForBlock = HashMultimap.create();
 
         // Keyed with unscoped route_id, which is fine as this is for a single GTFS feed
@@ -399,6 +407,7 @@ public class TransitLayer implements Serializable, Cloneable {
                     }
                 }
                 tripPatternForPatternId.put(patternId, tripPattern);
+                exemplarTripForPattern.put(tripPattern, tripId);
                 tripPattern.originalId = tripPatterns.size();
                 tripPatterns.add(tripPattern);
             }
@@ -425,6 +434,9 @@ public class TransitLayer implements Serializable, Cloneable {
         LOG.info("Done creating {} trips on {} patterns.", nTripsAdded, tripPatternForPatternId.size());
 
         LOG.info("{} zero-duration hops found.", nZeroDurationHops);
+
+        // Patterns with continuous stopping get hop points, which are added to the stops of this layer.
+        ContinuousHopPoints.addHopPoints(this, gtfs, exemplarTripForPattern, continuousStopSpacingMeters);
 
         LOG.info("Chaining trips together according to blocks to model interlining...");
         // Chain together trips served by the same vehicle that allow transfers by simply staying on board.
@@ -622,6 +634,25 @@ public class TransitLayer implements Serializable, Cloneable {
         centerLon = lonSum / stops.size();
     }
 
+    /// Add a hop point (see ContinuousHopPoints) as a stop of this layer. It will be linked to the street network along
+    /// with all other stops.
+    /// @return the stop index of the new hop point
+    int addHopPointStop (String feedId, String unscopedId, String name, double lat, double lon) {
+        int stopIndex = stopIdForIndex.size();
+        Stop stop = new Stop();
+        stop.feed_id = feedId;
+        stop.stop_id = unscopedId;
+        stop.stop_name = name;
+        stop.stop_lat = lat;
+        stop.stop_lon = lon;
+        stopIdForIndex.add(String.join(":", feedId, unscopedId));
+        fareZoneForStop.add(null);
+        parentStationIdForStop.add(null);
+        stopForIndex.add(stop);
+        stopNames.add(name);
+        return stopIndex;
+    }
+
     public void rebuildPatternsForStop () {
         int nStops = stopIdForIndex.size();
         patternsForStop = new ArrayList<>(nStops);
@@ -633,6 +664,17 @@ public class TransitLayer implements Serializable, Cloneable {
             for (int stopIndex : pattern.stops) {
                 if (!patternsForStop.get(stopIndex).contains(p)) {
                     patternsForStop.get(stopIndex).add(p);
+                }
+            }
+            // Riders reaching a hop point where boarding is allowed may board the pattern there.
+            if (pattern.hopPointStops != null) {
+                for (int hop = 0; hop < pattern.hopPointStops.length; hop++) {
+                    if (pattern.hopPointStops[hop] == null || !pattern.continuousPickupOnHop(hop)) continue;
+                    for (int stopIndex : pattern.hopPointStops[hop]) {
+                        if (!patternsForStop.get(stopIndex).contains(p)) {
+                            patternsForStop.get(stopIndex).add(p);
+                        }
+                    }
                 }
             }
             p++;
