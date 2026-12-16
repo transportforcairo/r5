@@ -38,6 +38,22 @@ public class StopTime extends Entity implements Cloneable, Serializable {
     public int    continuous_pickup = INT_MISSING;
     public int    continuous_drop_off = INT_MISSING;
 
+    /// True on every stop time made by this version of the code. Stop times read back from a GTFS cache written before
+    /// continuous_pickup and continuous_drop_off existed have no stored value for these three fields, so they come back
+    /// as false and 0, and 0 would mean "continuous stopping". This flag lets continuousPickup() and
+    /// continuousDropOff() treat those values as missing instead.
+    public boolean continuous_fields_known = true;
+
+    /// @return continuous_pickup, or INT_MISSING if this stop time was cached before the field existed
+    public int continuousPickup () {
+        return continuous_fields_known ? continuous_pickup : INT_MISSING;
+    }
+
+    /// @return continuous_drop_off, or INT_MISSING if this stop time was cached before the field existed
+    public int continuousDropOff () {
+        return continuous_fields_known ? continuous_drop_off : INT_MISSING;
+    }
+
     /// GTFS code for "no continuous stopping", which applies when neither stop_times.txt nor routes.txt gives a value.
     /// The other codes are 0 (continuous stopping), 2 (must phone the agency) and 3 (must coordinate with the driver).
     public static final int NO_CONTINUOUS_STOPPING = 1;

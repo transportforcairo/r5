@@ -118,8 +118,8 @@ public class TripPattern implements Serializable, Cloneable {
         pickups = new PickDropType[nStops];
         dropoffs = new PickDropType[nStops];
         wheelchairAccessible = new BitSet(nStops);
-        int routeContinuousPickup = (route == null) ? Entity.INT_MISSING : route.continuous_pickup;
-        int routeContinuousDropOff = (route == null) ? Entity.INT_MISSING : route.continuous_drop_off;
+        int routeContinuousPickup = (route == null) ? Entity.INT_MISSING : route.continuousPickup();
+        int routeContinuousDropOff = (route == null) ? Entity.INT_MISSING : route.continuousDropOff();
         BitSet pickupHops = new BitSet();
         BitSet dropOffHops = new BitSet();
         for (int s = 0; s < nStops; s++) {
@@ -129,10 +129,10 @@ public class TripPattern implements Serializable, Cloneable {
             dropoffs[s] = PickDropType.forGtfsCode(st.drop_off_type);
             // The values on a stop time apply to the hop towards the next stop, so the last stop has no hop.
             if (s < nStops - 1) {
-                if (allowsContinuousStopping(StopTime.continuousStopping(st.continuous_pickup, routeContinuousPickup))) {
+                if (allowsContinuousStopping(StopTime.continuousStopping(st.continuousPickup(), routeContinuousPickup))) {
                     pickupHops.set(s);
                 }
-                if (allowsContinuousStopping(StopTime.continuousStopping(st.continuous_drop_off, routeContinuousDropOff))) {
+                if (allowsContinuousStopping(StopTime.continuousStopping(st.continuousDropOff(), routeContinuousDropOff))) {
                     dropOffHops.set(s);
                 }
             }

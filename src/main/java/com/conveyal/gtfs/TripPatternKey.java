@@ -38,16 +38,16 @@ public class TripPatternKey {
     /** @param route the trip's route, whose continuous pick-up and drop-off values are the defaults for its hops */
     public TripPatternKey (Route route) {
         this.routeId = route.route_id;
-        this.routeContinuousPickup = route.continuous_pickup;
-        this.routeContinuousDropOff = route.continuous_drop_off;
+        this.routeContinuousPickup = route.continuousPickup();
+        this.routeContinuousDropOff = route.continuousDropOff();
     }
 
     public void addStopTime (StopTime st) {
         stops.add(st.stop_id);
         pickupTypes.add(st.pickup_type);
         dropoffTypes.add(st.drop_off_type);
-        continuousPickups.add(StopTime.continuousStopping(st.continuous_pickup, routeContinuousPickup));
-        continuousDropOffs.add(StopTime.continuousStopping(st.continuous_drop_off, routeContinuousDropOff));
+        continuousPickups.add(StopTime.continuousStopping(st.continuousPickup(), routeContinuousPickup));
+        continuousDropOffs.add(StopTime.continuousStopping(st.continuousDropOff(), routeContinuousDropOff));
     }
 
     @Override
