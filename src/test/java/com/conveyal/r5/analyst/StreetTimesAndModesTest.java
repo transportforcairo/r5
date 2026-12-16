@@ -1,9 +1,13 @@
 package com.conveyal.r5.analyst;
 
+import com.conveyal.r5.api.util.LegMode;
 import com.conveyal.r5.profile.StreetMode;
 import gnu.trove.map.TIntIntMap;
 import gnu.trove.map.hash.TIntIntHashMap;
 import org.junit.jupiter.api.Test;
+
+import java.util.Map;
+import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -30,6 +34,26 @@ class StreetTimesAndModesTest {
         assertEquals(300, best.streetTimesAndModes.get(1).time);
         assertFalse(best.streetTimesAndModes.get(2).onDemand, "The faster plain walk should win stop 2.");
         assertEquals(200, best.streetTimesAndModes.get(2).time);
+    }
+
+    /// Each stop is listed once, under the mode of its fastest arrival, with on-demand arrivals under ON_DEMAND.
+    @Test
+    void timesGroupedByLegMode () {
+        StreetTimesAndModes best = new StreetTimesAndModes();
+        best.update(times(1, 600), StreetMode.WALK, false);
+        best.update(times(1, 300), StreetMode.BICYCLE, false);
+        best.update(times(2, 400), StreetMode.WALK, false);
+        best.update(times(3, 500), StreetMode.WALK, true);
+        best.update(times(4, 200), StreetMode.CAR, false);
+        Map<LegMode, TIntIntMap> byMode = best.getTimesByLegMode();
+        assertEquals(Set.of(LegMode.WALK, LegMode.BICYCLE, LegMode.ON_DEMAND, LegMode.CAR), byMode.keySet());
+        assertEquals(300, byMode.get(LegMode.BICYCLE).get(1));
+        assertFalse(byMode.get(LegMode.WALK).containsKey(1), "Stop 1 should only be under its faster mode.");
+        assertEquals(400, byMode.get(LegMode.WALK).get(2));
+        assertEquals(500, byMode.get(LegMode.ON_DEMAND).get(3));
+        assertEquals(200, byMode.get(LegMode.CAR).get(4));
+        int nStops = byMode.values().stream().mapToInt(TIntIntMap::size).sum();
+        assertEquals(best.getTimes().size(), nStops, "Every stop should appear exactly once.");
     }
 
     /// Otherwise identical arrivals with and without on-demand are distinct.

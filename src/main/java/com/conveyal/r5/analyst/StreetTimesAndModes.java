@@ -1,11 +1,14 @@
 package com.conveyal.r5.analyst;
 
+import com.conveyal.r5.api.util.LegMode;
 import com.conveyal.r5.profile.StreetMode;
 import gnu.trove.map.TIntIntMap;
 import gnu.trove.map.TIntObjectMap;
 import gnu.trove.map.hash.TIntIntHashMap;
 import gnu.trove.map.hash.TIntObjectHashMap;
 
+import java.util.EnumMap;
+import java.util.Map;
 import java.util.Objects;
 
 /// Contains a map from stop index to information about how that stop was reached. This includes the
@@ -61,6 +64,29 @@ public class StreetTimesAndModes {
             return true; // Trove signal to continue iteration
         });
         return times;
+    }
+
+    /// Groups the best time to each stop by the leg mode that achieved it, in the form McRAPTOR takes as access times.
+    /// Each stop appears once, under the mode of its fastest arrival, as in getTimes(). Stops reached using on-demand
+    /// service are under ON_DEMAND, whatever street mode reached the pick-up point, so that their states can be told
+    /// apart in the router.
+    /// @return map from leg mode to a map from stop index to time
+    public Map<LegMode, TIntIntMap> getTimesByLegMode() {
+        Map<LegMode, TIntIntMap> timesByMode = new EnumMap<>(LegMode.class);
+        streetTimesAndModes.forEachEntry((stop, timeAndMode) -> {
+            LegMode legMode = timeAndMode.onDemand ? LegMode.ON_DEMAND : toLegMode(timeAndMode.mode);
+            timesByMode.computeIfAbsent(legMode, m -> new TIntIntHashMap()).put(stop, timeAndMode.time);
+            return true; // Trove signal to continue iteration
+        });
+        return timesByMode;
+    }
+
+    private static LegMode toLegMode (StreetMode streetMode) {
+        return switch (streetMode) {
+            case WALK -> LegMode.WALK;
+            case BICYCLE -> LegMode.BICYCLE;
+            case CAR -> LegMode.CAR;
+        };
     }
 
     /// Merges the supplied values with the ones in this map, keeping the value with the minimum time when keys collide.
