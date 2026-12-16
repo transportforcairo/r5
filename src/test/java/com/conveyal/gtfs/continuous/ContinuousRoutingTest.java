@@ -6,9 +6,13 @@ import com.conveyal.r5.analyst.TravelTimeComputer;
 import com.conveyal.r5.analyst.WebMercatorExtents;
 import com.conveyal.r5.analyst.cluster.RegionalTask;
 import com.conveyal.r5.analyst.decay.StepDecayFunction;
+import com.conveyal.r5.analyst.fare.FareBounds;
+import com.conveyal.r5.analyst.fare.InRoutingFareCalculator;
+import com.conveyal.r5.analyst.fare.SimpleInRoutingFareCalculator;
 import com.conveyal.r5.analyst.network.TestPointSetCache;
 import com.conveyal.r5.api.util.LegMode;
 import com.conveyal.r5.api.util.TransitModes;
+import com.conveyal.r5.profile.McRaptorSuboptimalPathProfileRouter;
 import com.conveyal.r5.transit.TransportNetwork;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -186,6 +190,70 @@ public class ContinuousRoutingTest {
               "Alighting mid-hop from a frequency trip should save time: " + nativeTime + " vs " + plainTime);
     }
 
+    /// With a fare calculator, routing uses the McRAPTOR router, which must also board and alight at hop points. All
+    /// riders leave within one minute (McRAPTOR samples departure times at random), so times are comparable between
+    /// networks. Rides record where along the hop they began or ended, for fares by distance.
+    @Test
+    void fareRouterBoardsAndAlightsMidHop () {
+        int fromTime = 7 * 3600 + 55 * 60;
+        int toTime = fromTime + 60;
+        int busFare = 100;
+        double midHopLon = (LON_B + LON_C) / 2;
+        double[][] midHop = {{midHopLon, ROUTE_LAT + OFFSET_LAT}};
+
+        RecordingFareCalculator nativeFares = new RecordingFareCalculator(busFare);
+        int nativeTime = minutes(nativeNetwork, LON_A, fromTime, toTime, 10, nativeFares, 10 * busFare, midHop)[0];
+        int virtualTime = minutes(virtualNetwork, LON_A, fromTime, toTime, 10,
+              new RecordingFareCalculator(busFare), 10 * busFare, midHop)[0];
+        int plainTime = minutes(plainNetwork, LON_A, fromTime, toTime, 10,
+              new RecordingFareCalculator(busFare), 10 * busFare, midHop)[0];
+        assertTrue(Math.abs(nativeTime - virtualTime) <= 1, nativeTime + " vs virtual " + virtualTime);
+        assertTrue(nativeTime + 2 <= plainTime, "Alighting mid-hop with fares should save time: " + nativeTime
+              + " vs " + plainTime);
+        assertTrue(nativeFares.alightedMidHop, "Some ride should have ended at a hop point");
+
+        // Boarding mid-hop with fares, riding to the end of the route.
+        double[][] pastD = {{-82.9995, ROUTE_LAT + OFFSET_LAT}};
+        RecordingFareCalculator boardingFares = new RecordingFareCalculator(busFare);
+        int boardNative = minutes(nativeNetwork, midHopLon - 0.001, fromTime + 6 * 60, toTime + 6 * 60, 10,
+              boardingFares, 10 * busFare, pastD)[0];
+        int boardVirtual = minutes(virtualNetwork, midHopLon - 0.001, fromTime + 6 * 60, toTime + 6 * 60, 10,
+              new RecordingFareCalculator(busFare), 10 * busFare, pastD)[0];
+        assertTrue(Math.abs(boardNative - boardVirtual) <= 1, boardNative + " vs virtual " + boardVirtual);
+        assertTrue(boardingFares.boardedMidHop, "Some ride should have begun at a hop point");
+
+        // The fare limit still applies to rides that begin or end mid-hop.
+        int overLimit = minutes(nativeNetwork, LON_A, fromTime, toTime, 10,
+              new RecordingFareCalculator(busFare), busFare / 2, midHop)[0];
+        assertTrue(overLimit >= plainTime, "Over the fare limit the rider must walk: " + overLimit);
+    }
+
+    /// A flat fare per ride that also records whether any ride it priced began or ended at a hop point.
+    private static class RecordingFareCalculator extends SimpleInRoutingFareCalculator {
+        boolean boardedMidHop = false;
+        boolean alightedMidHop = false;
+
+        RecordingFareCalculator (int fare) {
+            this.fare = fare;
+        }
+
+        @Override
+        public FareBounds calculateFare (McRaptorSuboptimalPathProfileRouter.McRaptorState state, int maxClockTime) {
+            for (var s = state; s != null; s = s.back) {
+                if (s.pattern == -1) continue;
+                if (s.boardedMidHop()) {
+                    assertTrue(s.boardHopFraction > 0 && s.boardHopFraction < 1);
+                    boardedMidHop = true;
+                }
+                if (s.alightedMidHop()) {
+                    assertTrue(s.alightHopFraction > 0 && s.alightHopFraction < 1);
+                    alightedMidHop = true;
+                }
+            }
+            return super.calculateFare(state, maxClockTime);
+        }
+    }
+
     /// Median travel times in whole minutes from a point just north of the route at the given longitude, leaving
     /// between 07:55 and 08:05, by walking and transit. Unreached destinations are Integer.MAX_VALUE.
     private static int[] minutes (TransportNetwork network, double originLon, double[][] lonLats) {
@@ -205,6 +273,15 @@ public class ContinuousRoutingTest {
           TransportNetwork network, double originLon, int fromTime, int toTime, int monteCarloDraws,
           double[][] lonLats
     ) {
+        return minutes(network, originLon, fromTime, toTime, monteCarloDraws, null, 0, lonLats);
+    }
+
+    /// As minutes above, routing with the given fare calculator and fare limit (the multi-criteria McRAPTOR router)
+    /// when the calculator is not null.
+    private static int[] minutes (
+          TransportNetwork network, double originLon, int fromTime, int toTime, int monteCarloDraws,
+          InRoutingFareCalculator fareCalculator, int maxFare, double[][] lonLats
+    ) {
         RegionalTask task = new RegionalTask();
         task.date = LocalDate.of(2026, 6, 3);
         task.fromTime = fromTime;
@@ -219,6 +296,10 @@ public class ContinuousRoutingTest {
         task.cutoffsMinutes = new int[] {60};
         task.decayFunction = new StepDecayFunction();
         task.monteCarloDraws = monteCarloDraws;
+        if (fareCalculator != null) {
+            task.inRoutingFareCalculator = fareCalculator;
+            task.maxFare = maxFare;
+        }
         task.recordTimes = true;
         WebMercatorExtents extents = WebMercatorExtents.forWgsEnvelope(network.streetLayer.envelope, DEFAULT_ZOOM);
         task.zoom = extents.zoom;

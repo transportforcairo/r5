@@ -14,8 +14,10 @@ import com.conveyal.r5.transit.TripSchedule;
 import gnu.trove.list.TIntList;
 import gnu.trove.map.TIntIntMap;
 import gnu.trove.map.TIntObjectMap;
+import gnu.trove.map.TObjectDoubleMap;
 import gnu.trove.map.TObjectIntMap;
 import gnu.trove.map.hash.TIntObjectHashMap;
+import gnu.trove.map.hash.TObjectDoubleHashMap;
 import gnu.trove.map.hash.TObjectIntHashMap;
 import org.apache.commons.math3.random.MersenneTwister;
 import org.slf4j.Logger;
@@ -323,6 +325,10 @@ public class McRaptorSuboptimalPathProfileRouter {
             // The trip index in the pattern (not GTFS Trip ID) that produced each state
             TObjectIntMap<McRaptorState> tripIndicesInPattern = new TObjectIntHashMap<>();
 
+            // For states that boarded at a hop point (continuous stopping), the fraction along the hop that follows
+            // their board stop position. States boarding at stops are absent.
+            TObjectDoubleMap<McRaptorState> boardHopFractions = new TObjectDoubleHashMap<>();
+
             TripPattern pattern = network.transitLayer.tripPatterns.get(patIdx);
             RouteInfo routeInfo = network.transitLayer.routes.get(pattern.routeIndex);
             TransitModes mode = TransitLayer.getTransitModes(routeInfo.route_type);
@@ -336,6 +342,13 @@ public class McRaptorSuboptimalPathProfileRouter {
             // ride along the entire pattern, picking up states as we go
             for (int stopPositionInPattern = 0; stopPositionInPattern < pattern.stops.length; stopPositionInPattern++) {
                 int stop = pattern.stops[stopPositionInPattern];
+
+                // First alight and board at the hop points (continuous stopping) on the hop arriving at this stop.
+                if (stopPositionInPattern > 0 && pattern.hopPointsOnHop(stopPositionInPattern - 1) != null) {
+                    rideThroughHopPoints(pattern, patIdx, stopPositionInPattern - 1, states, boardStopPositionInPattern,
+                            boardHopFractions, boardTimeForFrequencyTrips, tripIndicesInPattern,
+                            bestStatesBeforeRound);
+                }
                 // Skips stops that don't allow wheelchair users if this is wanted in request
                 if (request.wheelchair) {
                     if (!network.transitLayer.stopsWheelchair.get(stop)) {
@@ -353,20 +366,23 @@ public class McRaptorSuboptimalPathProfileRouter {
                     int tripIndexInPattern = tripIndicesInPattern.get(state);
                     TripSchedule sched = pattern.tripSchedules.get(tripIndexInPattern);
                     int boardStopPosition = boardStopPositionInPattern.get(state);
+                    double boardHopFraction = boardHopFractions.containsKey(state)
+                            ? boardHopFractions.get(state) : Double.NaN;
+                    int departureAtBoarding = departureAt(sched, boardStopPosition, boardHopFraction);
                     int arrival, boardTime;
 
                     // we know we have no mixed schedule/frequency patterns, see check on boarding
                     if (sched.headwaySeconds != null) {
-                        int travelTimeToStop = sched.arrivals[stopPositionInPattern] - sched.departures[boardStopPosition];
+                        int travelTimeToStop = sched.arrivals[stopPositionInPattern] - departureAtBoarding;
                         boardTime = boardTimeForFrequencyTrips.get(state);
                         arrival = boardTime + travelTimeToStop;
                     } else {
                         arrival = sched.arrivals[stopPositionInPattern];
-                        boardTime = sched.departures[boardStopPosition];
+                        boardTime = departureAtBoarding;
                     }
 
-                    if (addState(stop, boardStopPosition, stopPositionInPattern, arrival, boardTime, patIdx,
-                            tripIndexInPattern, state))
+                    if (addState(stop, boardStopPosition, boardHopFraction, stopPositionInPattern, Double.NaN, arrival,
+                            boardTime, patIdx, tripIndexInPattern, state, state.accessMode))
                         touchedStops.set(stop);
                 }
 
@@ -477,6 +493,105 @@ public class McRaptorSuboptimalPathProfileRouter {
         round++;
 
         return !touchedPatterns.isEmpty();
+    }
+
+    /**
+     * The departure time of a trip, relative for frequency trips or clock time for scheduled trips, at a stop position
+     * or, if hopFraction is not NaN, at the hop point at that fraction of the hop following that stop position.
+     */
+    private static int departureAt (TripSchedule schedule, int stopPosition, double hopFraction) {
+        if (Double.isNaN(hopFraction)) return schedule.departures[stopPosition];
+        return TripPattern.timeAtHopPoint(
+                schedule.departures[stopPosition], schedule.arrivals[stopPosition + 1], hopFraction
+        );
+    }
+
+    /**
+     * Visit the hop points (continuous stopping) on one hop of a pattern, in order along the hop: states riding the
+     * pattern may alight where continuous drop-off is allowed, and states that reached a hop point in the previous
+     * round may board where continuous pick-up is allowed, at times interpolated between the hop's two stops. Boarding
+     * follows the same rules as boarding at a stop.
+     */
+    private void rideThroughHopPoints (
+            TripPattern pattern, int patIdx, int hop, List<McRaptorState> states,
+            TObjectIntMap<McRaptorState> boardStopPositionInPattern, TObjectDoubleMap<McRaptorState> boardHopFractions,
+            TObjectIntMap<McRaptorState> boardTimeForFrequencyTrips, TObjectIntMap<McRaptorState> tripIndicesInPattern,
+            TIntObjectMap<Collection<McRaptorState>> bestStatesBeforeRound
+    ) {
+        int[] hopPoints = pattern.hopPointsOnHop(hop);
+        double[] fractions = pattern.hopPointFractions[hop];
+        boolean dropOff = pattern.continuousDropOffOnHop(hop);
+        boolean pickUp = pattern.continuousPickupOnHop(hop);
+        for (int k = 0; k < hopPoints.length; k++) {
+            int hopPoint = hopPoints[k];
+            double fraction = fractions[k];
+            if (dropOff) {
+                for (McRaptorState state : states) {
+                    int tripIndexInPattern = tripIndicesInPattern.get(state);
+                    TripSchedule sched = pattern.tripSchedules.get(tripIndexInPattern);
+                    int boardStopPosition = boardStopPositionInPattern.get(state);
+                    double boardHopFraction = boardHopFractions.containsKey(state)
+                            ? boardHopFractions.get(state) : Double.NaN;
+                    int departureAtBoarding = departureAt(sched, boardStopPosition, boardHopFraction);
+                    int timeHere = departureAt(sched, hop, fraction);
+                    int arrival, boardTime;
+                    if (sched.headwaySeconds != null) {
+                        boardTime = boardTimeForFrequencyTrips.get(state);
+                        arrival = boardTime + (timeHere - departureAtBoarding);
+                    } else {
+                        boardTime = departureAtBoarding;
+                        arrival = timeHere;
+                    }
+                    if (addState(hopPoint, boardStopPosition, boardHopFraction, hop, fraction, arrival, boardTime,
+                            patIdx, tripIndexInPattern, state, state.accessMode)) {
+                        touchedStops.set(hopPoint);
+                    }
+                }
+            }
+            if (!pickUp || !bestStatesBeforeRound.containsKey(hopPoint)) continue;
+            if (pattern.hasFrequencies && pattern.hasSchedules) {
+                throw new IllegalStateException("McRAPTOR router does not support frequencies and schedules in the same trip pattern!");
+            }
+            for (McRaptorState state : bestStatesBeforeRound.get(hopPoint)) {
+                if (state.round != round - 1) continue; // don't continually reexplore states
+                int currentTrip = -1;
+                for (TripSchedule tripSchedule : pattern.tripSchedules) {
+                    currentTrip++;
+                    if (!servicesActive.get(tripSchedule.serviceCode) ||
+                        (request.wheelchair && !tripSchedule.getFlag(TripFlag.WHEELCHAIR))) {
+                        continue;
+                    }
+                    int departureHere = departureAt(tripSchedule, hop, fraction);
+                    if (pattern.hasSchedules) {
+                        // Trips are sorted by departure, so the first one that can be boarded is the earliest.
+                        if (departureHere > state.time + BOARD_SLACK) {
+                            states.add(state);
+                            tripIndicesInPattern.put(state, currentTrip);
+                            boardStopPositionInPattern.put(state, hop);
+                            boardHopFractions.put(state, fraction);
+                            break;
+                        }
+                    } else {
+                        int earliestPossibleBoardTime = state.time + BOARD_SLACK;
+                        for (int frequencyEntry = 0; frequencyEntry < tripSchedule.startTimes.length; frequencyEntry++) {
+                            int departure = tripSchedule.startTimes[frequencyEntry] +
+                                    offsets.getOffsetSeconds(tripSchedule, frequencyEntry) + departureHere;
+                            int latestDeparture = tripSchedule.endTimes[frequencyEntry] + departureHere;
+                            if (earliestPossibleBoardTime > latestDeparture) continue;
+                            while (departure < earliestPossibleBoardTime) {
+                                departure += tripSchedule.headwaySeconds[frequencyEntry];
+                            }
+                            if (departure > latestDeparture) continue;
+                            states.add(state);
+                            tripIndicesInPattern.put(state, currentTrip);
+                            boardTimeForFrequencyTrips.put(state, departure);
+                            boardStopPositionInPattern.put(state, hop);
+                            boardHopFractions.put(state, fraction);
+                        }
+                    }
+                }
+            }
+        }
     }
 
     /** Perform transfers */
@@ -603,6 +718,17 @@ public class McRaptorSuboptimalPathProfileRouter {
         /** Add a state */
     private boolean addState (int stop, int boardStopPosition, int alightStopPosition, int time, int boardTime, int
             pattern, int trip, McRaptorState back, LegMode accessMode) {
+        return addState(stop, boardStopPosition, Double.NaN, alightStopPosition, Double.NaN, time, boardTime, pattern,
+                trip, back, accessMode);
+    }
+
+    /**
+     * Add a state for a ride that may begin or end at a hop point (continuous stopping), given by the fraction along
+     * the hop that follows the board or alight stop position; NaN for a ride beginning or ending at that stop.
+     */
+    private boolean addState (int stop, int boardStopPosition, double boardHopFraction, int alightStopPosition,
+            double alightHopFraction, int time, int boardTime, int pattern, int trip, McRaptorState back,
+            LegMode accessMode) {
         /**
          * local pruning, and cutting off of excessively long searches
          * NB need to have cutoff be relative to toTime because otherwise when we do range-RAPTOR we'll have left over states
@@ -623,6 +749,8 @@ public class McRaptorSuboptimalPathProfileRouter {
         state.stop = stop;
         state.boardStopPosition = boardStopPosition;
         state.alightStopPosition = alightStopPosition;
+        state.boardHopFraction = boardHopFraction;
+        state.alightHopFraction = alightHopFraction;
         state.time = time;
         state.boardTime = boardTime;
         state.pattern = pattern;
@@ -636,11 +764,11 @@ public class McRaptorSuboptimalPathProfileRouter {
             TripPattern patt = network.transitLayer.tripPatterns.get(pattern);
             int boardStop = patt.stops[boardStopPosition];
 
-            if (boardStop != back.stop) {
+            if (Double.isNaN(boardHopFraction) && boardStop != back.stop) {
                 LOG.error("Board stop position does not match board stop!");
             }
 
-            if (stop != patt.stops[alightStopPosition]) {
+            if (Double.isNaN(alightHopFraction) && stop != patt.stops[alightStopPosition]) {
                 LOG.error("Alight stop position does not match alight stop!");
             }
         }
@@ -714,6 +842,29 @@ public class McRaptorSuboptimalPathProfileRouter {
          * What stop position in this pattern did we board at?
          */
         public int alightStopPosition;
+
+        /**
+         * NaN if the ride began at the stop at boardStopPosition. Otherwise the ride began at a hop point (continuous
+         * stopping) on the hop from boardStopPosition to boardStopPosition + 1, at this fraction of the hop's length.
+         * Fare calculators charging by distance can use it to price partial hops.
+         */
+        public double boardHopFraction = Double.NaN;
+
+        /**
+         * NaN if the ride ended at the stop at alightStopPosition. Otherwise the ride ended at a hop point on the hop
+         * from alightStopPosition to alightStopPosition + 1, at this fraction of the hop's length.
+         */
+        public double alightHopFraction = Double.NaN;
+
+        /** @return whether this ride began at a hop point between stops rather than at a stop. */
+        public boolean boardedMidHop () {
+            return !Double.isNaN(boardHopFraction);
+        }
+
+        /** @return whether this ride ended at a hop point between stops rather than at a stop. */
+        public boolean alightedMidHop () {
+            return !Double.isNaN(alightHopFraction);
+        }
 
         /** The mode used to access transit at the start of the trip implied by this state */
         public LegMode accessMode;

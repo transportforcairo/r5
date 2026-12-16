@@ -637,7 +637,7 @@ public class TransitLayer implements Serializable, Cloneable {
     /// Add a hop point (see ContinuousHopPoints) as a stop of this layer. It will be linked to the street network along
     /// with all other stops.
     /// @return the stop index of the new hop point
-    int addHopPointStop (String feedId, String unscopedId, String name, double lat, double lon) {
+    int addHopPointStop (String feedId, String unscopedId, String name, double lat, double lon, String fareZone) {
         int stopIndex = stopIdForIndex.size();
         Stop stop = new Stop();
         stop.feed_id = feedId;
@@ -646,7 +646,8 @@ public class TransitLayer implements Serializable, Cloneable {
         stop.stop_lat = lat;
         stop.stop_lon = lon;
         stopIdForIndex.add(String.join(":", feedId, unscopedId));
-        fareZoneForStop.add(null);
+        stop.zone_id = fareZone;
+        fareZoneForStop.add(fareZone);
         parentStationIdForStop.add(null);
         stopForIndex.add(stop);
         stopNames.add(name);

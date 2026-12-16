@@ -96,7 +96,9 @@ public class ContinuousHopPoints {
                 String id = String.join("_", ID_PREFIX, pattern.routeId.replace(':', '_'),
                       Integer.toString(pattern.originalId), Integer.toString(hop), Integer.toString(k));
                 String name = String.format("Between %s and %s", from.stop_name, to.stop_name);
-                stops[k] = transitLayer.addHopPointStop(feedId, id, name, lonLat.y, lonLat.x);
+                // Zone-based fare calculators see a hop point as being in the fare zone of the nearer of its stops.
+                String fareZone = transitLayer.fareZoneForStop.get(pattern.stops[fraction < 0.5 ? hop : hop + 1]);
+                stops[k] = transitLayer.addHopPointStop(feedId, id, name, lonLat.y, lonLat.x, fareZone);
                 fractions[k] = fraction;
             }
             hopPointStops[hop] = stops;
