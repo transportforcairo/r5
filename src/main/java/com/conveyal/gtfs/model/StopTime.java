@@ -32,6 +32,26 @@ public class StopTime extends Entity implements Cloneable, Serializable {
     public int    drop_off_type;
     public double shape_dist_traveled;
     public int    timepoint = INT_MISSING;
+    /// Whether riders can board or alight anywhere along the hop from this stop to the next one in the trip (GTFS
+    /// continuous_pickup and continuous_drop_off). INT_MISSING if blank, in which case the value in routes.txt applies.
+    /// See continuousStopping() for the codes.
+    public int    continuous_pickup = INT_MISSING;
+    public int    continuous_drop_off = INT_MISSING;
+
+    /// GTFS code for "no continuous stopping", which applies when neither stop_times.txt nor routes.txt gives a value.
+    /// The other codes are 0 (continuous stopping), 2 (must phone the agency) and 3 (must coordinate with the driver).
+    public static final int NO_CONTINUOUS_STOPPING = 1;
+
+    /// Resolve the continuous pick-up or drop-off code for one hop, applying the route's value as a default for the
+    /// stop time's value, as the GTFS reference specifies.
+    /// @param stopTimeValue the stop time's continuous_pickup or continuous_drop_off, possibly INT_MISSING
+    /// @param routeValue the route's matching field, possibly INT_MISSING
+    /// @return a GTFS code from 0 to 3
+    public static int continuousStopping (int stopTimeValue, int routeValue) {
+        if (stopTimeValue != INT_MISSING) return stopTimeValue;
+        if (routeValue != INT_MISSING) return routeValue;
+        return NO_CONTINUOUS_STOPPING;
+    }
 
     @Override
     public String getId() {
@@ -74,6 +94,8 @@ public class StopTime extends Entity implements Cloneable, Serializable {
             st.drop_off_type  = getIntField("drop_off_type", false, 0, 3);
             st.shape_dist_traveled = getDoubleField("shape_dist_traveled", false, 0D, Double.MAX_VALUE); // FIXME using both 0 and NaN for "missing", define DOUBLE_MISSING
             st.timepoint      = getIntField("timepoint", false, 0, 1, INT_MISSING);
+            st.continuous_pickup = getIntField("continuous_pickup", false, 0, 3, INT_MISSING);
+            st.continuous_drop_off = getIntField("continuous_drop_off", false, 0, 3, INT_MISSING);
 
             feed.stop_times.put(new Fun.Tuple2(st.trip_id, st.stop_sequence), st);
             getRefField("trip_id", true, feed.trips);
@@ -164,7 +186,8 @@ public class StopTime extends Entity implements Cloneable, Serializable {
         @Override
         protected void writeHeaders() throws IOException {
             writer.writeRecord(new String[] {"trip_id", "arrival_time", "departure_time", "stop_id", "stop_sequence", "stop_headsign",
-                    "pickup_type", "drop_off_type", "shape_dist_traveled", "timepoint"});
+                    "pickup_type", "drop_off_type", "shape_dist_traveled", "timepoint", "continuous_pickup",
+                    "continuous_drop_off"});
         }
 
         @Override
@@ -179,6 +202,8 @@ public class StopTime extends Entity implements Cloneable, Serializable {
             writeIntField(st.drop_off_type);
             writeDoubleField(st.shape_dist_traveled);
             writeIntField(st.timepoint);
+            writeIntField(st.continuous_pickup);
+            writeIntField(st.continuous_drop_off);
             endRecord();
         }
 

@@ -1,5 +1,7 @@
 package com.conveyal.r5.transit;
 
+import com.conveyal.gtfs.model.Entity;
+import com.conveyal.gtfs.model.Route;
 import com.conveyal.gtfs.model.StopTime;
 import com.conveyal.r5.common.GeometryUtils;
 import com.conveyal.r5.streets.VertexStore;
@@ -45,6 +47,17 @@ public class TripPattern implements Serializable, Cloneable {
     public PickDropType[] pickups;
     public PickDropType[] dropoffs;
     public BitSet wheelchairAccessible; // One bit per stop
+
+    /**
+     * One bit per hop: bit h is set if riders may board anywhere along the hop from stop position h to h + 1 (GTFS
+     * continuous_pickup 0, 2 or 3, after applying the route's default). Like pickups, codes 2 and 3 count as allowed.
+     * Null if no hop of this pattern allows continuous pick-up, which is the case for most feeds.
+     * Not yet used in routing.
+     */
+    public BitSet continuousPickupHops;
+
+    /** As continuousPickupHops, for alighting anywhere along a hop (GTFS continuous_drop_off). */
+    public BitSet continuousDropOffHops;
 
     /** TripSchedules for all trips in this pattern, sorted in ascending order by time of departure from first stop. */
     public List<TripSchedule> tripSchedules = new ArrayList<>();
@@ -92,20 +105,51 @@ public class TripPattern implements Serializable, Cloneable {
         routeId = "SCENARIO_MODIFICATION";
     }
 
-    public TripPattern(String routeId, Iterable<StopTime> stopTimes, TObjectIntMap<String> indexForUnscopedStopId) {
+    /**
+     * Create a TripPattern from the stop times of one of its trips.
+     * @param route the GTFS route, which supplies default continuous pick-up and drop-off values for every hop.
+     *              If null, only the stop times' own values are used.
+     */
+    public TripPattern(String routeId, Route route, Iterable<StopTime> stopTimes,
+                       TObjectIntMap<String> indexForUnscopedStopId) {
         List<StopTime> stopTimeList = StreamSupport.stream(stopTimes.spliterator(), false).collect(Collectors.toList());
         int nStops = stopTimeList.size();
         stops = new int[nStops];
         pickups = new PickDropType[nStops];
         dropoffs = new PickDropType[nStops];
         wheelchairAccessible = new BitSet(nStops);
+        int routeContinuousPickup = (route == null) ? Entity.INT_MISSING : route.continuous_pickup;
+        int routeContinuousDropOff = (route == null) ? Entity.INT_MISSING : route.continuous_drop_off;
+        BitSet pickupHops = new BitSet();
+        BitSet dropOffHops = new BitSet();
         for (int s = 0; s < nStops; s++) {
             StopTime st = stopTimeList.get(s);
             stops[s] = indexForUnscopedStopId.get(st.stop_id);
             pickups[s] = PickDropType.forGtfsCode(st.pickup_type);
             dropoffs[s] = PickDropType.forGtfsCode(st.drop_off_type);
+            // The values on a stop time apply to the hop towards the next stop, so the last stop has no hop.
+            if (s < nStops - 1) {
+                if (allowsContinuousStopping(StopTime.continuousStopping(st.continuous_pickup, routeContinuousPickup))) {
+                    pickupHops.set(s);
+                }
+                if (allowsContinuousStopping(StopTime.continuousStopping(st.continuous_drop_off, routeContinuousDropOff))) {
+                    dropOffHops.set(s);
+                }
+            }
         }
+        continuousPickupHops = pickupHops.isEmpty() ? null : pickupHops;
+        continuousDropOffHops = dropOffHops.isEmpty() ? null : dropOffHops;
         this.routeId = routeId;
+    }
+
+    /** GTFS continuous stopping codes 0, 2 and 3 allow stopping along the hop; only 1 forbids it. */
+    private static boolean allowsContinuousStopping (int gtfsCode) {
+        return gtfsCode != StopTime.NO_CONTINUOUS_STOPPING;
+    }
+
+    /** @return true if riders may board or alight anywhere along at least one hop of this pattern. */
+    public boolean hasContinuousStopping () {
+        return continuousPickupHops != null || continuousDropOffHops != null;
     }
 
     public void addTrip (TripSchedule tripSchedule) {

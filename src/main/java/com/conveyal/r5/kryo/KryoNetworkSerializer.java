@@ -57,8 +57,9 @@ public abstract class KryoNetworkSerializer {
      */
     // Placeholder for this branch: compact geometry field layout changed (CPackedCoords) and
     // OnDemand/FlexLocation place types widened to CPolygonal. OnDemand gained a streetMode field.
+    // TripPattern gained continuousPickupHops and continuousDropOffHops (GTFS continuous stopping).
     // Replace with nv6 at release.
-    public static final String NETWORK_FORMAT_VERSION = "on-demand-street-mode";
+    public static final String NETWORK_FORMAT_VERSION = "continuous-stopping-hops";
 
     public static final byte[] HEADER = "R5NETWORK".getBytes();
 

@@ -261,6 +261,13 @@ public class Reroute extends Modification {
         pattern.pickups = new PickDropType[newPatternLength];
         pattern.dropoffs = new PickDropType[newPatternLength];
         pattern.wheelchairAccessible = new BitSet(newPatternLength);
+        // Hops change when a pattern is rerouted. Continuous stopping is not yet used in routing, so drop it rather
+        // than guess how the new hops should behave.
+        if (originalTripPattern.hasContinuousStopping()) {
+            LOG.warn("Continuous pick-up and drop-off are not kept on rerouted patterns.");
+        }
+        pattern.continuousPickupHops = null;
+        pattern.continuousDropOffHops = null;
 
         // ss is the stop index within the source (original) pattern.
         // ts is the stop index within the target (new) pattern.

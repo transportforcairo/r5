@@ -1,0 +1,5 @@
+stop_id,stop_name,stop_lat,stop_lon
+A,Stop A,39.98,-83.02
+B,Stop B,39.98,-83.015
+C,Stop C,39.98,-83.005
+D,Stop D,39.98,-83.0

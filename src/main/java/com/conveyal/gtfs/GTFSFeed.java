@@ -475,7 +475,9 @@ public class GTFSFeed implements Cloneable, AutoCloseable {
             if (flexTripIds.contains(trip_id)) continue;
             Trip trip = trips.get(trip_id);
             // no need to scope ID here, this is in the context of a single object
-            TripPatternKey key = new TripPatternKey(trip.route_id);
+            // The route supplies default continuous pick-up and drop-off values, which are part of the key.
+            Route route = routes.get(trip.route_id);
+            TripPatternKey key = (route == null) ? new TripPatternKey(trip.route_id) : new TripPatternKey(route);
             StreamSupport.stream(getOrderedStopTimesForTrip(trip_id).spliterator(), false)
                     .forEach(key::addStopTime);
             tripsForPattern.put(key, trip_id);
