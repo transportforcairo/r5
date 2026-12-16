@@ -177,6 +177,8 @@ public class McRaptorSuboptimalPathProfileRouter {
             offsets.randomize();
 
             bestStates.clear();
+            // Target pruning must only compare against arrivals found from this departure time, not earlier ones.
+            bestTimesAtTargetByAccessMode.clear();
             touchedPatterns.clear();
             touchedStops.clear();
             // Round 0 is in essence non-transit access.
