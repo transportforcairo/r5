@@ -253,4 +253,14 @@ class SceneModifications {
         return result.travelTimes.getValues()[0];
     }
 
+    /// Like the walk-egress [#minutesByTransitWithFares] but with the given egress modes, for tests of on-demand
+    /// egress legs after scheduled transit when routing with fares.
+    static int[] minutesByTransitWithFares (
+          TransportNetwork network, Scene scene, double x, double y,
+          EnumSet<LegMode> accessModes, EnumSet<LegMode> egressModes,
+          InRoutingFareCalculator fareCalculator, int maxFare, double[]... xy) {
+        return minutes(network, scene, x, y, accessModes, egressModes, true, DEFAULT_BIKE_SPEED,
+              new FareLimit(fareCalculator, maxFare), xy);
+    }
+
 }

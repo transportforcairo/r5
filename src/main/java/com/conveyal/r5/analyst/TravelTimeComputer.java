@@ -75,12 +75,6 @@ public class TravelTimeComputer {
         }
         boolean onDemandEgressRequested = (request.egressModes != null)
               && (request.egressModes.contains(LegMode.ON_DEMAND));
-        if (onDemandEgressRequested && request.inRoutingFareCalculator != null) {
-            // Egress availability is evaluated against real clock times per iteration,
-            // which the fare-based router does not report.
-            throw new IllegalArgumentException("ON_DEMAND egress is not supported with fare-based routing.");
-        }
-
         // If this request includes a fare calculator, inject the transport network's transit layer into it.
         // This is threadsafe because deserializing each incoming request creates a new fare calculator instance.
         if (request.inRoutingFareCalculator != null) {
@@ -313,6 +307,9 @@ public class TravelTimeComputer {
         }
 
         int[][] transitTravelTimesToStops;
+        // The clock time at which each iteration leaves the origin, which on-demand egress needs to check that its
+        // services are running when riders alight.
+        int[] departureTimeForIteration;
         FastRaptorWorker worker = null;
         if (request.inRoutingFareCalculator == null) {
             worker = new FastRaptorWorker(network.transitLayer, request, bestAccessOptions.getTimes());
@@ -329,6 +326,7 @@ public class TravelTimeComputer {
             // Returns the total travel times as a 2D array of [searchIteration][destinationStopIndex].
             // Additional detailed path information is retained in the FastRaptorWorker after routing.
             transitTravelTimesToStops = worker.route();
+            departureTimeForIteration = worker.departureTimeForIteration;
         } else {
             // TODO maxClockTime could provide a tighter bound, as it could be based on the actual departure time, not the last possible
             IntFunction<DominatingList> listSupplier =
@@ -343,6 +341,7 @@ public class TravelTimeComputer {
                     InRoutingFareCalculator.getCollator(request));
             mcRaptorWorker.route();
             transitTravelTimesToStops = mcRaptorWorker.getBestTimes();
+            departureTimeForIteration = mcRaptorWorker.getDepartureTimes();
         }
 
         // III. Egress Propagation ======================================================================================
@@ -369,7 +368,7 @@ public class TravelTimeComputer {
             // The propagator tests service availability against per-iteration clock times,
             // so it needs the departure times alongside the durations.
             perTargetPropagater.onDemandEgress = onDemandEgress;
-            perTargetPropagater.departureTimeForIteration = worker.departureTimeForIteration;
+            perTargetPropagater.departureTimeForIteration = departureTimeForIteration;
         }
 
         // When path results are needed (directly requested, or for a Taui site), read them from the worker,

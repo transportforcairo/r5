@@ -51,6 +51,8 @@ public class McRaptorSuboptimalPathProfileRouter {
 
     /** Use a list for the iterations since we aren't sure how many there will be (we're using random sampling over the departure minutes) */
     public List<int[]> timesAtStopsEachIteration = new ArrayList<>();
+    /** The departure time of each iteration in timesAtStopsEachIteration, in the same order. */
+    private final List<Integer> departureTimeEachIteration = new ArrayList<>();
 
     private TransportNetwork network;
     private ProfileRequest request;
@@ -575,10 +577,16 @@ public class McRaptorSuboptimalPathProfileRouter {
         }
 
         timesAtStopsEachIteration.add(timesAtStopsThisIteration);
+        departureTimeEachIteration.add(departureTime);
     }
 
     public int[][] getBestTimes() {
         return timesAtStopsEachIteration.toArray(new int[timesAtStopsEachIteration.size()][]);
+    }
+
+    /// @return the departure time (seconds after midnight) of each iteration, in the same order as getBestTimes().
+    public int[] getDepartureTimes() {
+        return departureTimeEachIteration.stream().mapToInt(Integer::intValue).toArray();
     }
 
     /** Mark patterns at touched stops, to be explored in a subsequent round */
