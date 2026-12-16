@@ -546,6 +546,29 @@ public class FastRaptorWorker {
         return bestTrip;
     }
 
+    /**
+     * As findEarliestScheduledDeparture, but at a hop point (continuous stopping) at the given fraction of the hop from
+     * stop position hop to hop + 1, where trips pass at times interpolated between those two stops.
+     */
+    private int findEarliestScheduledDepartureAtHopPoint (
+            int departAfter, FilteredPattern filteredPattern, int hop, double fraction
+    ) {
+        List<TripSchedule> trips = filteredPattern.runningScheduledTrips;
+        boolean noOvertaking = filteredPattern.noScheduledOvertaking;
+        int bestTrip = NONE;
+        int bestDeparture = Integer.MAX_VALUE;
+        for (int t = 0; t < trips.size(); t++) {
+            TripSchedule ts = trips.get(t);
+            final int departure = TripPattern.timeAtHopPoint(ts.departures[hop], ts.arrivals[hop + 1], fraction);
+            if (departure > departAfter && departure < bestDeparture) {
+                bestTrip = t;
+                bestDeparture = departure;
+                if (noOvertaking) break;
+            }
+        }
+        return bestTrip;
+    }
+
     // Chosen to be completely invalid as an array index or time in order to fail fast.
     private static final int NONE = -1;
 
@@ -574,6 +597,41 @@ public class FastRaptorWorker {
             // Iterate over all stops in the current TripPattern ("scan" down the pattern)
             for (int stopInPattern = 0; stopInPattern < pattern.stops.length; stopInPattern++) {
                 int stop = pattern.stops[stopInPattern];
+                // First alight and board at the hop points (continuous stopping) on the hop arriving at this stop, in
+                // order along the hop, at times interpolated between the hop's two stops.
+                int[] hopPoints = (stopInPattern > 0) ? pattern.hopPointsOnHop(stopInPattern - 1) : null;
+                if (hopPoints != null) {
+                    int hop = stopInPattern - 1;
+                    double[] fractions = pattern.hopPointFractions[hop];
+                    boolean dropOff = pattern.continuousDropOffOnHop(hop);
+                    boolean pickUp = pattern.continuousPickupOnHop(hop);
+                    for (int k = 0; k < hopPoints.length; k++) {
+                        int hopPoint = hopPoints[k];
+                        if (onTrip != NONE && dropOff) {
+                            int alightTime = TripPattern.timeAtHopPoint(
+                                    schedule.departures[hop], schedule.arrivals[stopInPattern], fractions[k]
+                            );
+                            outputState.setTimeAtStop(hopPoint, alightTime, patternIndex, boardStop, boardTime, false);
+                        }
+                        if (!pickUp || !inputState.stopWasUpdated(hopPoint, true)) continue;
+                        int earliestBoardTime = inputState.bestTimes[hopPoint] + MINIMUM_BOARD_WAIT_SEC;
+                        if (schedule != null && earliestBoardTime >= TripPattern.timeAtHopPoint(
+                                schedule.departures[hop], schedule.arrivals[stopInPattern], fractions[k])) {
+                            continue;
+                        }
+                        int newTrip = findEarliestScheduledDepartureAtHopPoint(
+                                earliestBoardTime, filteredPattern, hop, fractions[k]
+                        );
+                        if (newTrip != NONE && newTrip != onTrip) {
+                            onTrip = newTrip;
+                            schedule = filteredPattern.runningScheduledTrips.get(newTrip);
+                            boardTime = TripPattern.timeAtHopPoint(
+                                    schedule.departures[hop], schedule.arrivals[stopInPattern], fractions[k]
+                            );
+                            boardStop = hopPoint;
+                        }
+                    }
+                }
                 // Alight at the current stop in the pattern if drop-off is allowed and we're already on a trip.
                 // This block is above the boarding search so that we don't alight from the same stop where we boarded.
                 if (onTrip != NONE && pattern.dropoffs[stopInPattern] != PickDropType.NONE) {
@@ -668,24 +726,57 @@ public class FastRaptorWorker {
                          frequencyEntryIdx < schedule.headwaySeconds.length;
                          frequencyEntryIdx++
                 ) {
+                    // Clock time of boarding, the trip's relative time at the boarding place, and the stop index of
+                    // that place (a stop, or a hop point between stops).
                     int boardTime = -1;
-                    int boardStopPositionInPattern = -1;
+                    int boardRelativeTime = -1;
+                    int boardStop = -1;
 
                     // Scan down the stops in the pattern, boarding trips in the pattern when possible.
-                    // TODO factor out some of this scanning loop body into a method for clarity.
                     for (int stopPositionInPattern = 0;
                              stopPositionInPattern < pattern.stops.length;
                              stopPositionInPattern++
                     ) {
                         int stop = pattern.stops[stopPositionInPattern];
 
+                        // First the hop points (continuous stopping) on the hop arriving at this stop, in order.
+                        int[] hopPoints = (stopPositionInPattern > 0)
+                                ? pattern.hopPointsOnHop(stopPositionInPattern - 1)
+                                : null;
+                        if (hopPoints != null) {
+                            int hop = stopPositionInPattern - 1;
+                            double[] fractions = pattern.hopPointFractions[hop];
+                            boolean dropOff = pattern.continuousDropOffOnHop(hop);
+                            boolean pickUp = pattern.continuousPickupOnHop(hop);
+                            for (int k = 0; k < hopPoints.length; k++) {
+                                int hopPoint = hopPoints[k];
+                                int relativeTime = TripPattern.timeAtHopPoint(
+                                        schedule.departures[hop], schedule.arrivals[stopPositionInPattern], fractions[k]
+                                );
+                                if (boardTime > -1 && dropOff) {
+                                    int alightTime = boardTime + (relativeTime - boardRelativeTime);
+                                    outputState.setTimeAtStop(hopPoint, alightTime, patternIndex, boardStop, boardTime, false);
+                                }
+                                if (pickUp && inputState.stopWasUpdated(hopPoint, withinMinute)) {
+                                    int earliestBoardTime = inputState.bestTimes[hopPoint] + MINIMUM_BOARD_WAIT_SEC;
+                                    int newBoardTime = frequencyDepartureTimeAt(schedule, relativeTime,
+                                            frequencyEntryIdx, earliestBoardTime, frequencyBoardingMode);
+                                    int remainOnBoardTime = (boardTime > -1)
+                                            ? boardTime + (relativeTime - boardRelativeTime)
+                                            : Integer.MAX_VALUE;
+                                    if (newBoardTime > -1 && newBoardTime < remainOnBoardTime) {
+                                        boardTime = newBoardTime;
+                                        boardRelativeTime = relativeTime;
+                                        boardStop = hopPoint;
+                                    }
+                                }
+                            }
+                        }
+
                         // Attempt to alight if a trip has been boarded and if drop off is allowed at this stop.
                         if (boardTime > -1 && pattern.dropoffs[stopPositionInPattern] != PickDropType.NONE) {
-                            int relativeBoardTime = schedule.departures[boardStopPositionInPattern];
-                            int relativeAlightTime = schedule.arrivals[stopPositionInPattern];
-                            int travelTime = relativeAlightTime - relativeBoardTime;
+                            int travelTime = schedule.arrivals[stopPositionInPattern] - boardRelativeTime;
                             int alightTime = boardTime + travelTime;
-                            int boardStop = pattern.stops[boardStopPositionInPattern];
                             outputState.setTimeAtStop(stop, alightTime, patternIndex, boardStop, boardTime, false);
                         }
 
@@ -696,52 +787,17 @@ public class FastRaptorWorker {
                             pattern.pickups[stopPositionInPattern] != PickDropType.NONE
                         ) {
                             int earliestBoardTime = inputState.bestTimes[stop] + MINIMUM_BOARD_WAIT_SEC;
+                            int relativeDepartureTime = schedule.departures[stopPositionInPattern];
+                            final int newBoardingDepartureTimeAtStop = frequencyDepartureTimeAt(schedule,
+                                    relativeDepartureTime, frequencyEntryIdx, earliestBoardTime, frequencyBoardingMode);
 
-                            // if we're computing the upper bound, we want the worst case. This is the only thing that is
-                            // valid in a range RAPTOR search; using random schedule draws in range RAPTOR would be problematic
-                            // because they need to be independent across minutes.
-
-                            final int newBoardingDepartureTimeAtStop;
-
-                            // TODO Because all the parameters are nearly the same for these function calls,
-                            //  this looks like a good candidate for polymorphism (board time strategy passed in).
-                            //  The offset could be looked up by the getDepartureTime method itself, not passed in.
-                            if (frequencyBoardingMode == MONTE_CARLO) {
-                                int offset = offsets.getOffsetSeconds(schedule, frequencyEntryIdx);
-                                newBoardingDepartureTimeAtStop = getRandomFrequencyDepartureTime(
-                                        schedule,
-                                        stopPositionInPattern,
-                                        offset,
-                                        frequencyEntryIdx,
-                                        earliestBoardTime
-                                );
-                            } else if (frequencyBoardingMode == UPPER_BOUND) {
-                                newBoardingDepartureTimeAtStop = getWorstCaseFrequencyDepartureTime(
-                                        schedule,
-                                        stopPositionInPattern,
-                                        frequencyEntryIdx,
-                                        earliestBoardTime
-                                );
-                            } else if (frequencyBoardingMode == HALF_HEADWAY){
-                                  newBoardingDepartureTimeAtStop = getAverageCaseFrequencyDepartureTime(
-                                          schedule,
-                                          stopPositionInPattern,
-                                          frequencyEntryIdx,
-                                          earliestBoardTime
-                                  );
-                            } else {
-                                throw new AssertionError("Unknown departure search method.");
-                            }
-
-                            // If we have already boarded some trip at a previous stop in the pattern, determine
+                            // If we have already boarded some trip at a previous place in the pattern, determine
                             // when we'd be departing if we just stayed on that trip.
                             int remainOnBoardDepartureTimeAtStop = Integer.MAX_VALUE;
                             if (boardTime > -1) {
-                                // We cannot re-use the travel time calculation from above. Here, we measure departure
-                                // to departure (rather than departure to arrival) to account for any dwell time.
-                                int travelTime = schedule.departures[stopPositionInPattern]
-                                        - schedule.departures[boardStopPositionInPattern];
-                                remainOnBoardDepartureTimeAtStop = boardTime + travelTime;
+                                // We measure departure to departure (rather than departure to arrival) to account for
+                                // any dwell time.
+                                remainOnBoardDepartureTimeAtStop = boardTime + (relativeDepartureTime - boardRelativeTime);
                             }
                             // If we are able to board a trip at this stop, and it's better than any trip boarded
                             // earlier in the pattern, then switch to that trip.
@@ -749,12 +805,44 @@ public class FastRaptorWorker {
                                 newBoardingDepartureTimeAtStop < remainOnBoardDepartureTimeAtStop
                             ) {
                                 boardTime = newBoardingDepartureTimeAtStop;
-                                boardStopPositionInPattern = stopPositionInPattern;
+                                boardRelativeTime = relativeDepartureTime;
+                                boardStop = stop;
                             }
                         }
                     }
                 }
             }
+        }
+    }
+
+    /**
+     * The departure time of a frequency entry at a place on its pattern (a stop or a hop point), given by the trip's
+     * relative departure time there, for a passenger ready to board at earliestBoardTime, using the given boarding
+     * mode. Returns -1 if the entry cannot be boarded.
+     *
+     * If the boarding mode is UPPER_BOUND we want the worst case. This is the only thing that is valid in a range
+     * RAPTOR search; using random schedule draws in range RAPTOR would be problematic because they need to be
+     * independent across minutes.
+     */
+    private int frequencyDepartureTimeAt (
+            TripSchedule schedule, int relativeDepartureTime, int frequencyEntryIdx, int earliestBoardTime,
+            FrequencyBoardingMode frequencyBoardingMode
+    ) {
+        if (frequencyBoardingMode == MONTE_CARLO) {
+            int offset = offsets.getOffsetSeconds(schedule, frequencyEntryIdx);
+            return getRandomFrequencyDepartureTimeAt(
+                    schedule, relativeDepartureTime, offset, frequencyEntryIdx, earliestBoardTime
+            );
+        } else if (frequencyBoardingMode == UPPER_BOUND) {
+            return getWorstCaseFrequencyDepartureTimeAt(
+                    schedule, relativeDepartureTime, frequencyEntryIdx, earliestBoardTime
+            );
+        } else if (frequencyBoardingMode == HALF_HEADWAY) {
+            return getAverageCaseFrequencyDepartureTimeAt(
+                    schedule, relativeDepartureTime, frequencyEntryIdx, earliestBoardTime
+            );
+        } else {
+            throw new AssertionError("Unknown departure search method.");
         }
     }
 
@@ -770,6 +858,22 @@ public class FastRaptorWorker {
             int frequencyEntryIdx,
             int earliestTime
     ) {
+        return getRandomFrequencyDepartureTimeAt(
+                schedule, schedule.departures[stopPositionInPattern], offset, frequencyEntryIdx, earliestTime
+        );
+    }
+
+    /**
+     * As getRandomFrequencyDepartureTime, but at a place on the pattern given by its departure time relative to the
+     * start of the trip: a stop, or a hop point between stops (continuous stopping).
+     */
+    private int getRandomFrequencyDepartureTimeAt (
+            TripSchedule schedule,
+            int relativeDepartureTime,
+            int offset,
+            int frequencyEntryIdx,
+            int earliestTime
+    ) {
         checkState(offset >= 0, "Offset should be non-negative.");
         checkState(offset < schedule.headwaySeconds[frequencyEntryIdx], "Offset should be less than headway.");
 
@@ -778,7 +882,7 @@ public class FastRaptorWorker {
         // TODO check that frequency trips' stop times are always normalized to zero at first departure.
         // TODO rename to firstVehicleDeparts (and add a lastVehicleDeparts and/or windowEndsAtThisStop?)
         int earliestBoardTimeThisEntry = schedule.startTimes[frequencyEntryIdx] +
-                                         schedule.departures[stopPositionInPattern] +
+                                         relativeDepartureTime +
                                          offset;
 
         // Compute the number of trips within this entry, considering the offset of the first departure from the window
@@ -820,8 +924,17 @@ public class FastRaptorWorker {
     }
 
     public int getWorstCaseFrequencyDepartureTime (TripSchedule schedule, int stopPositionInPattern, int frequencyEntryIdx, int earliestTime) {
+        return getWorstCaseFrequencyDepartureTimeAt(
+                schedule, schedule.departures[stopPositionInPattern], frequencyEntryIdx, earliestTime
+        );
+    }
+
+    /** As getWorstCaseFrequencyDepartureTime, at a place given by its departure time relative to the trip start. */
+    private static int getWorstCaseFrequencyDepartureTimeAt (
+            TripSchedule schedule, int relativeDepartureTime, int frequencyEntryIdx, int earliestTime
+    ) {
         int headway = schedule.headwaySeconds[frequencyEntryIdx];
-        int travelTimeFromStartOfTrip = schedule.departures[stopPositionInPattern];
+        int travelTimeFromStartOfTrip = relativeDepartureTime;
         // The last vehicle could leave the terminal as early as headwaySeconds before the end of the frequency entry.
         int earliestEndTimeOfFrequencyEntry = schedule.endTimes[frequencyEntryIdx] - headway + travelTimeFromStartOfTrip;
 
@@ -855,7 +968,16 @@ public class FastRaptorWorker {
             int frequencyEntryIdx,
             int earliestTime
     ) {
-        int travelTimeFromStartOfTrip = schedule.departures[stopPositionInPattern];
+        return getAverageCaseFrequencyDepartureTimeAt(
+                schedule, schedule.departures[stopPositionInPattern], frequencyEntryIdx, earliestTime
+        );
+    }
+
+    /** As getAverageCaseFrequencyDepartureTime, at a place given by its departure time relative to the trip start. */
+    private static int getAverageCaseFrequencyDepartureTimeAt (
+            TripSchedule schedule, int relativeDepartureTime, int frequencyEntryIdx, int earliestTime
+    ) {
+        int travelTimeFromStartOfTrip = relativeDepartureTime;
 
         // Ensure the schedule has not ceased at this stop. Note that this approach assumes no trip for this frequency
         // entry leaves the first stop of the pattern after end_time, which is different from the assumption in the

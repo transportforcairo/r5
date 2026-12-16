@@ -5,6 +5,7 @@ import com.conveyal.gtfs.model.Entity;
 import com.conveyal.gtfs.TripPatternKey;
 import com.conveyal.gtfs.model.Route;
 import com.conveyal.gtfs.model.StopTime;
+import com.conveyal.r5.transit.ContinuousHopPoints;
 import com.conveyal.r5.transit.TransportNetwork;
 import com.conveyal.r5.transit.TripPattern;
 import com.conveyal.r5.transit.TripSchedule;
@@ -39,7 +40,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /// Loading GTFS continuous_pickup and continuous_drop_off and carrying them into trip patterns, using the small feed in
-/// src/test/resources/gtfs/continuous/basic (see its description.txt). Routing does not use these flags yet.
+/// src/test/resources/gtfs/continuous/basic (see its description.txt), and building hop points on continuous hops.
 public class ContinuousStoppingTest {
 
     private static final String BASIC_FEED = "gtfs/continuous/basic";
@@ -113,6 +114,57 @@ public class ContinuousStoppingTest {
         assertNull(ordinary.continuousPickupHops);
         assertNull(ordinary.continuousDropOffHops);
         assertFalse(ordinary.hasContinuousStopping());
+    }
+
+    /// The continuous hop gets hop points every 50 m or less, in order along the hop, linked to the street network and
+    /// indexed as boarding places of the pattern. The pattern without continuous stopping gets none.
+    @Test
+    void continuousHopGetsHopPoints () throws Exception {
+        TransportNetwork network = buildNetwork(zipDirectory(resourceDir(BASIC_FEED), "basic.zip"));
+        TripPattern continuous = patternForTrip(network, "T1");
+        assertNotNull(continuous.hopPointStops);
+        assertNull(continuous.hopPointsOnHop(0), "Hop A to B is not continuous");
+        assertNull(continuous.hopPointsOnHop(2), "Hop C to D is not continuous");
+        int[] hopPoints = continuous.hopPointsOnHop(1);
+        double[] fractions = continuous.hopPointFractions[1];
+        int stopB = continuous.stops[1];
+        int stopC = continuous.stops[2];
+        double hopLength = distance(network, stopB, stopC);
+        int expected = (int) Math.ceil(hopLength / ContinuousHopPoints.DEFAULT_SPACING_METERS) - 1;
+        assertEquals(expected, hopPoints.length);
+
+        int previous = stopB;
+        for (int k = 0; k < hopPoints.length; k++) {
+            int hopPoint = hopPoints[k];
+            assertTrue(fractions[k] > 0 && fractions[k] < 1);
+            if (k > 0) assertTrue(fractions[k] > fractions[k - 1], "Hop points should be in order along the hop");
+            assertEquals(fractions[k] * hopLength, distance(network, stopB, hopPoint), 1.0,
+                  "Hop point should lie at its fraction of the hop");
+            assertTrue(distance(network, previous, hopPoint) <= ContinuousHopPoints.DEFAULT_SPACING_METERS + 1);
+            assertTrue(network.transitLayer.streetVertexForStop.get(hopPoint) >= 0, "Hop point should be linked");
+            assertTrue(network.transitLayer.patternsForStop.get(hopPoint).contains(
+                  network.transitLayer.tripPatterns.indexOf(continuous)), "Riders should be able to board here");
+            assertTrue(network.transitLayer.stopIdForIndex.get(hopPoint).contains(":" + ContinuousHopPoints.ID_PREFIX));
+            previous = hopPoint;
+        }
+        assertTrue(distance(network, previous, stopC) <= ContinuousHopPoints.DEFAULT_SPACING_METERS + 1);
+
+        TripPattern ordinary = patternForTrip(network, "T3");
+        assertNull(ordinary.hopPointStops);
+        assertEquals(4 + hopPoints.length, network.transitLayer.getStopCount(), "Only hop points are added as stops");
+    }
+
+    /// A feed without continuous stopping gets no hop points: the network has exactly the feed's stops.
+    @Test
+    void virtualStopCopyGetsNoHopPoints () throws Exception {
+        Path virtualDir = tempDir.resolve("virtual-no-hop-points");
+        int nVirtualStops = VirtualStopFeed.write(resourceDir(BASIC_FEED).toPath(), virtualDir,
+                VIRTUAL_STOP_SPACING_METERS);
+        TransportNetwork network = buildNetwork(zipDirectory(virtualDir.toFile(), "virtual-no-hop-points.zip"));
+        assertEquals(4 + nVirtualStops, network.transitLayer.getStopCount());
+        for (TripPattern pattern : network.transitLayer.tripPatterns) {
+            assertNull(pattern.hopPointStops);
+        }
     }
 
     /// The route's values are the default for every hop, and values in stop_times.txt override them. The value on the

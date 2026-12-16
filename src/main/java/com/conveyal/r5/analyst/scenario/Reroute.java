@@ -268,6 +268,8 @@ public class Reroute extends Modification {
         }
         pattern.continuousPickupHops = null;
         pattern.continuousDropOffHops = null;
+        pattern.hopPointStops = null;
+        pattern.hopPointFractions = null;
 
         // ss is the stop index within the source (original) pattern.
         // ts is the stop index within the target (new) pattern.
