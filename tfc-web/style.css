@@ -1,0 +1,53 @@
+:root {
+  --orange: #EE7D2F;
+  --orange-strong: #ED7D2D;
+  --orange-light: #FDCA99;
+  --blue: #1441BC;
+  --text: #595959;
+  --grey: #D8D9D9;
+  --off-white: #F4F6F6;
+  font-family: "Gill Sans MT", "Gill Sans", Calibri, "Segoe UI", sans-serif;
+  color: var(--text);
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { display: flex; }
+#panel {
+  width: 360px; flex: none; height: 100%; overflow-y: auto; padding: 16px 18px;
+  background: var(--off-white); border-right: 1px solid var(--grey);
+}
+#map { flex: 1; height: 100%; }
+h1, h2 { font-family: Tahoma, "Segoe UI", sans-serif; font-weight: normal; margin: 0; }
+h1 { font-size: 20px; color: var(--blue); }
+h2 { font-size: 14px; margin-bottom: 6px; text-transform: none; color: var(--text); }
+.subtitle { margin: 2px 0 0; font-size: 13px; }
+section { margin-top: 16px; }
+label { display: block; font-size: 13px; margin-bottom: 8px; }
+.row { display: flex; gap: 10px; }
+.row label { flex: 1; }
+input[type=text], input[type=date], input[type=time], select {
+  display: block; width: 100%; margin-top: 3px; padding: 5px 6px; font: inherit; color: var(--text);
+  border: 1px solid #BFBFBF; border-radius: 3px; background: white;
+}
+input[type=range] { width: 100%; accent-color: var(--orange); }
+label.check { display: flex; align-items: center; gap: 6px; }
+.muted { color: #7F8080; font-size: 12px; }
+.small { font-size: 11px; line-height: 1.5; }
+button {
+  width: 100%; padding: 9px; font: inherit; font-size: 14px; border: none; border-radius: 3px;
+  background: var(--orange); color: white; cursor: pointer;
+}
+button:disabled { background: #BFBFBF; cursor: default; }
+button.secondary { background: white; color: var(--text); border: 1px solid #BFBFBF; margin-top: 8px; }
+.bar { height: 6px; background: var(--grey); border-radius: 3px; overflow: hidden; margin-top: 10px; }
+.bar .fill { height: 100%; width: 0; background: var(--orange); transition: width 0.25s linear; }
+.error { color: #B03A2E; font-size: 13px; margin-top: 8px; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 6px 0 10px; }
+th { text-align: left; font-weight: normal; color: #7F8080; border-bottom: 1px solid var(--grey); padding: 3px 0; }
+td { padding: 4px 0; }
+td.barcell { width: 40%; }
+td .minibar { height: 8px; background: var(--orange-light); }
+tr.selected td { font-weight: bold; }
+tr.selected td .minibar { background: var(--orange); }
+tr { cursor: pointer; }
+.maplibregl-popup-content { font-family: inherit; color: var(--text); font-size: 12px; }

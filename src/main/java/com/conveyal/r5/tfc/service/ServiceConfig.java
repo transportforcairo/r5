@@ -48,6 +48,8 @@ public class ServiceConfig {
         /** Short identifier used in requests, such as "cairo". */
         public String id;
         public String name;
+        /** Notes shown with every result, such as which fares are placeholders. */
+        public String notes;
         /** OpenStreetMap extract (.pbf). */
         public String osm;
         /** GTFS feeds (.zip). */

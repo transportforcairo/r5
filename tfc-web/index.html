@@ -1,0 +1,88 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>Fare-aware accessibility · Transport for Cairo</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+  <link rel="stylesheet" href="style.css">
+  <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+</head>
+<body>
+<aside id="panel">
+  <header>
+    <h1>Fare-aware accessibility</h1>
+    <p class="subtitle">Transport for Cairo · proof of concept</p>
+  </header>
+
+  <section>
+    <label>City <select id="city"></select></label>
+    <div id="city-status" class="muted"></div>
+  </section>
+
+  <section>
+    <h2>Trip</h2>
+    <div class="row">
+      <label>Date <input id="date" type="date"></label>
+    </div>
+    <div class="row">
+      <label>Leave between <input id="from" type="time" value="07:30"></label>
+      <label>and <input id="to" type="time" value="08:30"></label>
+    </div>
+    <div class="row">
+      <label>Longest trip <select id="max-trip">
+        <option value="45">45 min</option>
+        <option value="60" selected>60 min</option>
+        <option value="90">90 min</option>
+        <option value="120">120 min</option>
+      </select></label>
+      <label>Departure samples <select id="samples">
+        <option value="5" selected>5 (first view)</option>
+        <option value="20">20 (report)</option>
+      </select></label>
+    </div>
+  </section>
+
+  <section>
+    <h2>Fare budgets</h2>
+    <label>Budgets in <span class="currency">EGP</span>, separated by commas
+      <input id="budgets" type="text" value="10, 15, 20, 30">
+    </label>
+    <label class="check"><input id="no-limit" type="checkbox"> Also show trips with no fare limit</label>
+    <p class="muted">No fare limit roughly doubles the calculation time, as no journey can be ruled out on price.
+      Leave the budgets empty to ignore fares altogether (time-only routing).</p>
+  </section>
+
+  <section>
+    <button id="run" disabled>Click the map to choose an origin</button>
+    <div id="progress" hidden>
+      <div class="bar"><div class="fill"></div></div>
+      <div id="progress-text" class="muted"></div>
+    </div>
+    <div id="error" class="error" hidden></div>
+  </section>
+
+  <section id="view" hidden>
+    <h2>Show</h2>
+    <label>Travel time up to <strong><span id="cutoff-label">30</span> min</strong>
+      <input id="cutoff" type="range" min="5" max="60" step="5" value="30">
+    </label>
+    <label>Fare budget <strong id="budget-label"></strong>
+      <input id="budget" type="range" min="0" max="0" step="1" value="0">
+    </label>
+    <label class="check"><input id="show-others" type="checkbox" checked> Shade the other budgets</label>
+    <table id="stats">
+      <thead><tr><th>Budget</th><th>Area reached</th><th></th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <p id="computed" class="muted"></p>
+    <p class="muted">Hover over the map to read the travel time to a place on each budget.</p>
+    <button id="download" class="secondary">Download isochrones (GeoJSON)</button>
+  </section>
+
+  <section id="about" class="muted small"></section>
+</aside>
+<main id="map"></main>
+<script type="module" src="app.js"></script>
+</body>
+</html>

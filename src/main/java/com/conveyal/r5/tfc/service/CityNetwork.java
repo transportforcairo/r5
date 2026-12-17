@@ -174,6 +174,7 @@ public class CityNetwork {
         Map<String, Object> d = new LinkedHashMap<>();
         d.put("id", config.id);
         d.put("name", config.name);
+        d.put("notes", config.notes);
         d.put("status", status);
         if (error != null) d.put("error", error);
         d.put("networkKey", key);
