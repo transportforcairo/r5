@@ -1,6 +1,5 @@
 package com.conveyal.r5.tfc.service;
 
-import com.conveyal.gtfs.model.Stop;
 import com.conveyal.r5.SoftwareVersion;
 import com.conveyal.r5.analyst.fare.InRoutingFareCalculator;
 import com.conveyal.r5.api.util.LegMode;
@@ -22,6 +21,8 @@ import org.locationtech.jts.geom.LineString;
 import org.locationtech.jts.linearref.LengthIndexedLine;
 
 import java.time.LocalDate;
+
+import static com.conveyal.r5.streets.VertexStore.fixedDegreesToFloating;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.EnumSet;
@@ -114,6 +115,9 @@ public class RouteExplainer {
                 if (states == null) continue;
                 Set<String> seen = new HashSet<>();
                 for (McRaptorState state : states) {
+                    // The router keeps states whose fare less any transfer allowance is within the limit, so the
+                    // fare actually paid can be higher; such journeys are over budget.
+                    if (r.maxFare != null && state.fare != null && state.fare.cumulativeFarePaid > r.maxFare) continue;
                     Itinerary itinerary = new Itinerary(state, departureTime, network, r);
                     if (!seen.add(itinerary.signature)) continue;
                     options.computeIfAbsent(itinerary.signature, k -> new Option()).add(itinerary);
@@ -292,6 +296,13 @@ public class RouteExplainer {
                     names.add(routeName(route));
                 }
             }
+            // A walk to a ride ends where that ride is boarded: name it as the ride does (a walk only knows the stop or
+            // hail-and-ride point, not the hop it lies on).
+            for (int k = 0; k + 1 < legs.size(); k++) {
+                if ("walk".equals(legs.get(k).get("type")) && "ride".equals(legs.get(k + 1).get("type"))) {
+                    legs.get(k).put("to", legs.get(k + 1).get("board"));
+                }
+            }
             signature = sig.toString();
             summary = names.isEmpty() ? "Walk" : String.join(" → ", names);
         }
@@ -302,7 +313,9 @@ public class RouteExplainer {
             leg.put("type", "walk");
             leg.put("seconds", toTime - fromTime);
             if (to != null) leg.put("to", to);
-            leg.put("geometry", List.of(List.of(fromLon, fromLat), List.of(toLonLat[0], toLonLat[1])));
+            if (Double.isFinite(fromLon + fromLat + toLonLat[0] + toLonLat[1])) {
+                leg.put("geometry", List.of(List.of(fromLon, fromLat), List.of(toLonLat[0], toLonLat[1])));
+            }
             return leg;
         }
     }
@@ -313,15 +326,17 @@ public class RouteExplainer {
         Map<String, Object> p = new LinkedHashMap<>();
         double[] c = stopCoordinate(transit, stop);
         if (pattern != null && !Double.isNaN(hopFraction)) {
-            p.put("name", "On the street between " + stopName(transit, pattern.stops[position]) + " and "
+            p.put("name", "the street between " + stopName(transit, pattern.stops[position]) + " and "
                     + stopName(transit, pattern.stops[position + 1]));
             p.put("onStreet", true);
         } else {
             p.put("name", stopName(transit, stop));
             p.put("onStreet", false);
         }
-        p.put("lon", c[0]);
-        p.put("lat", c[1]);
+        if (Double.isFinite(c[0] + c[1])) {
+            p.put("lon", c[0]);
+            p.put("lat", c[1]);
+        }
         return p;
     }
 
@@ -334,9 +349,11 @@ public class RouteExplainer {
         return name == null || name.isBlank() ? transit.stopIdForIndex.get(stop) : name;
     }
 
+    /** A stop's location as [lon, lat]: where it is linked to the streets (stop records are not kept in saved networks). */
     private static double[] stopCoordinate (TransitLayer transit, int stop) {
-        Stop s = transit.stopForIndex.get(stop);
-        return new double[] {s.stop_lon, s.stop_lat};
+        Coordinate c = transit.getCoordinateForStopFixed(stop);
+        if (c == null) return new double[] {Double.NaN, Double.NaN};
+        return new double[] {round(fixedDegreesToFloating(c.x)), round(fixedDegreesToFloating(c.y))};
     }
 
     private static String routeName (RouteInfo route) {

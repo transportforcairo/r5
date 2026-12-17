@@ -1,5 +1,6 @@
 package com.conveyal.r5.tfc.service;
 
+import com.conveyal.gtfs.model.Service;
 import com.conveyal.r5.SoftwareVersion;
 import com.conveyal.r5.kryo.KryoNetworkSerializer;
 import com.conveyal.r5.tfc.service.ServiceConfig.CityConfig;
@@ -18,6 +19,7 @@ import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
@@ -51,8 +53,16 @@ public class CityNetwork {
     private volatile long secondsToReady;
     private volatile Envelope analysisEnvelope;
     private volatile String builtByCommit;
+    private volatile String suggestedDate;
+    /** Whether the network was added through the interface (and can be removed there) rather than configured. */
+    final boolean added;
 
     public CityNetwork (CityConfig config, Path baseDirectory, Path cacheDirectory) {
+        this(config, baseDirectory, cacheDirectory, false);
+    }
+
+    CityNetwork (CityConfig config, Path baseDirectory, Path cacheDirectory, boolean added) {
+        this.added = added;
         this.config = config;
         this.baseDirectory = baseDirectory;
         this.cacheDirectory = cacheDirectory;
@@ -97,6 +107,7 @@ public class CityNetwork {
                 LOG.info("Saved the {} network to {}", config.id, cached);
             }
             analysisEnvelope = analysisEnvelope(loaded);
+            if (config.defaultDate == null) suggestedDate = busiestDate(loaded);
             Path builtBy = builtByFile(cached);
             builtByCommit = Files.exists(builtBy) ? Files.readString(builtBy).trim() : null;
             network = loaded;
@@ -136,6 +147,44 @@ public class CityNetwork {
         return stops.intersection(streets);
     }
 
+    /**
+     * The date on which the most services run, within the feeds' calendars (at most two years from the first date),
+     * the earliest if several tie. Used when the configuration gives no default date.
+     */
+    static String busiestDate (TransportNetwork n) {
+        LocalDate first = null, last = null;
+        for (Service service : n.transitLayer.services) {
+            if (service.calendar != null) {
+                first = earlier(first, date(service.calendar.start_date));
+                last = later(last, date(service.calendar.end_date));
+            }
+            for (LocalDate d : service.calendar_dates.keySet()) {
+                first = earlier(first, d);
+                last = later(last, d);
+            }
+        }
+        if (first == null) return LocalDate.now().toString();
+        if (last.isAfter(first.plusYears(2))) last = first.plusYears(2);
+        LocalDate best = first;
+        int most = -1;
+        for (LocalDate d = first; !d.isAfter(last); d = d.plusDays(1)) {
+            int active = n.transitLayer.getActiveServicesForDate(d).cardinality();
+            if (active > most) {
+                most = active;
+                best = d;
+            }
+        }
+        return best.toString();
+    }
+
+    private static LocalDate date (int yyyymmdd) {
+        return LocalDate.of(yyyymmdd / 10000, yyyymmdd / 100 % 100, yyyymmdd % 100);
+    }
+
+    private static LocalDate earlier (LocalDate a, LocalDate b) { return a == null || b.isBefore(a) ? b : a; }
+
+    private static LocalDate later (LocalDate a, LocalDate b) { return a == null || b.isAfter(a) ? b : a; }
+
     /** Margin around the transit stops: about half an hour's walk. */
     static final double MARGIN_METERS = 2_500;
 
@@ -169,6 +218,9 @@ public class CityNetwork {
     public String key () { return key; }
     public Envelope analysisEnvelope () { return analysisEnvelope; }
 
+    /** The configured default date or, failing that, the busiest date in the feeds (once the network is ready). */
+    public String defaultDate () { return config.defaultDate != null ? config.defaultDate : suggestedDate; }
+
     /** A summary for /health and /cities. */
     public Map<String, Object> describe () {
         Map<String, Object> d = new LinkedHashMap<>();
@@ -181,7 +233,8 @@ public class CityNetwork {
         d.put("networkBuiltByCommit", builtByCommit);
         d.put("inputs", inputHashes);
         d.put("networkSettings", config.network);
-        d.put("defaultDate", config.defaultDate);
+        d.put("added", added);
+        d.put("defaultDate", defaultDate());
         d.put("currency", config.fares.currency);
         d.put("fareUnitsPerCurrencyUnit", config.fares.fareUnitsPerCurrencyUnit);
         TransportNetwork n = network;

@@ -18,6 +18,7 @@ import java.net.http.HttpResponse;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Comparator;
+import java.util.List;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -71,7 +72,8 @@ public class EngineServiceTest {
         ServiceConfig config = JsonUtilities.lenientObjectMapper.readValue(configJson, ServiceConfig.class);
         EngineService s = new EngineService(config, tempDir);
         s.start();
-        s.prepareNetworks().join();
+        s.prepareNetworks();
+        s.awaitNetworks();
         return s;
     }
 
@@ -166,7 +168,49 @@ public class EngineServiceTest {
         assertEquals(200, cheap.statusCode(), cheap.body());
         for (JsonNode option : JsonUtilities.objectMapper.readTree(cheap.body()).get("options")) {
             assertEquals(0, option.get("lowestFare").asInt(), cheap.body());
+            assertTrue(option.get("highestFare").asInt() <= 100, "no journey over the limit: " + cheap.body());
         }
+    }
+
+    @Test
+    void networksCanBeAddedFromUploadedFilesAndRemoved () throws Exception {
+        // No default date is given, so the busiest date in the feed is used.
+        HttpResponse<String> added = postForm("/networks", List.of(
+                new String[] {"name", "Test town (uploaded)"},
+                new String[] {"currency", "usd"},
+                new String[] {"defaultFare", "1.5"},
+                new String[] {"continuousStopSpacingMeters", "50"}),
+                List.of(new Object[] {"osm", tempDir.resolve("columbus.osm.pbf")},
+                        new Object[] {"gtfs", tempDir.resolve("bus.zip")}));
+        assertEquals(201, added.statusCode(), added.body());
+        String id = JsonUtilities.objectMapper.readTree(added.body()).get("id").asText();
+        assertEquals("test-town-uploaded", id);
+        try {
+            service.awaitNetworks();
+            JsonNode network = null;
+            for (JsonNode c : get("/cities")) if (c.get("id").asText().equals(id)) network = c;
+            assertEquals("READY", network.get("status").asText(), network.toString());
+            assertTrue(network.get("added").asBoolean());
+            assertEquals("USD", network.get("currency").asText());
+            assertTrue(network.get("defaultDate").asText().startsWith("20"), network.toString());
+            assertTrue(Files.exists(tempDir.resolve("cache/added").resolve(id).resolve("network.json")));
+
+            HttpResponse<String> times = post("/isochrone", """
+                    {"city": "%s", "lat": %f, "lon": %f, "fromTime": "07:50", "toTime": "08:10", "fareCaps": [150]}
+                    """.formatted(id, ORIGIN_LAT, ORIGIN_LON));
+            assertEquals(200, times.statusCode(), times.body());
+
+            // A network from the configuration file cannot be removed from the interface.
+            assertEquals(403, delete("/networks/columbus").statusCode());
+            assertEquals(400, postForm("/networks", List.<String[]>of(new String[] {"name", "No files"}),
+                    List.of()).statusCode());
+        } finally {
+            HttpResponse<String> removed = delete("/networks/" + id);
+            assertEquals(200, removed.statusCode(), removed.body());
+        }
+        // Its saved network and settings are gone at once; on Windows the rest of its folder may go at the next start.
+        assertTrue(!Files.exists(tempDir.resolve("cache/added").resolve(id).resolve("network.json")));
+        for (JsonNode c : get("/cities")) assertTrue(!c.get("id").asText().equals(id));
     }
 
     @Test
@@ -183,7 +227,7 @@ public class EngineServiceTest {
 
     @Test
     void aSecondStartLoadsTheSavedNetwork () throws Exception {
-        File[] saved = tempDir.resolve("cache").toFile().listFiles((dir, name) -> name.endsWith(".dat"));
+        File[] saved = tempDir.resolve("cache").toFile().listFiles((dir, name) -> name.startsWith("columbus_") && name.endsWith(".dat"));
         assertEquals(1, saved.length);
         long modified = saved[0].lastModified();
         int otherPort;
@@ -210,6 +254,35 @@ public class EngineServiceTest {
                 HttpResponse.BodyHandlers.ofString());
         assertEquals(200, response.statusCode(), response.body());
         return JsonUtilities.objectMapper.readTree(response.body());
+    }
+
+    private static HttpResponse<String> delete (String path) throws Exception {
+        return client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).DELETE().build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    /** POST a multipart form: text fields as {name, value} and files as {name, Path}. */
+    private static HttpResponse<String> postForm (String path, List<String[]> fields, List<Object[]> files)
+            throws Exception {
+        String boundary = "----tfc" + System.nanoTime();
+        java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
+        for (String[] f : fields) {
+            body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + f[0] + "\"\r\n\r\n" + f[1]
+                    + "\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        for (Object[] f : files) {
+            Path file = (Path) f[1];
+            body.write(("--" + boundary + "\r\nContent-Disposition: form-data; name=\"" + f[0] + "\"; filename=\""
+                    + file.getFileName() + "\"\r\nContent-Type: application/octet-stream\r\n\r\n")
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            body.write(Files.readAllBytes(file));
+            body.write("\r\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        body.write(("--" + boundary + "--\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        return client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                        .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                        .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build(),
+                HttpResponse.BodyHandlers.ofString());
     }
 
     private static HttpResponse<String> post (String path, String body) throws Exception {

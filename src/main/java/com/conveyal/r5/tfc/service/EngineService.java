@@ -26,8 +26,12 @@ import java.util.concurrent.locks.ReentrantLock;
  *     <li>POST /isochrone: travel times from one origin to every grid cell, per fare cap (see
  *     {@link IsochroneRequest});</li>
  *     <li>POST /routes: the route options between two places, with their legs, travel times and fares (see
- *     {@link RoutesRequest}).</li>
+ *     {@link RoutesRequest});</li>
+ *     <li>POST /networks: add a network from an uploaded OSM extract and GTFS feeds (multipart form: name, osm, gtfs
+ *     (one or more), and optionally currency, defaultFare, continuousStopSpacingMeters, defaultDate, notes);</li>
+ *     <li>DELETE /networks/:id: remove a network added that way, with its files.</li>
  * </ul>
+ * "City" in the request fields and in /cities means one of these networks.
  * Networks are built or loaded in the background when the service starts; requests for a city whose network is not
  * ready get HTTP 503. One routing request runs at a time (each already uses every processor core); others wait.
  */
@@ -37,19 +41,34 @@ public class EngineService {
     private static final ObjectMapper JSON = JsonUtilities.objectMapper;
 
     private final ServiceConfig config;
-    private final Map<String, CityNetwork> cities = new LinkedHashMap<>();
+    private final Map<String, CityNetwork> cities = java.util.Collections.synchronizedMap(new LinkedHashMap<>());
+    private final Path baseDirectory;
+    private final Path cacheDirectory;
+    /** Builds and loads networks one at a time, as each can need most of the memory. */
+    private final java.util.concurrent.ExecutorService builder = java.util.concurrent.Executors.newSingleThreadExecutor(
+            r -> {
+                Thread t = new Thread(r, "network-preparation");
+                t.setDaemon(true);
+                return t;
+            });
     private final ReentrantLock routingLock = new ReentrantLock(true);
     private final Map<String, String> resultCache;
     private Service http;
 
     public EngineService (ServiceConfig config, Path baseDirectory) {
         this.config = config;
+        this.baseDirectory = baseDirectory;
         Path cache = baseDirectory.resolve(config.cacheDirectory);
+        this.cacheDirectory = cache;
         for (CityConfig city : config.cities) {
             if (city.id == null || cities.containsKey(city.id)) {
                 throw new IllegalArgumentException("Every city needs a distinct id.");
             }
             cities.put(city.id, new CityNetwork(city, baseDirectory, cache));
+        }
+        for (CityNetwork added : AddedNetworks.load(cache)) {
+            if (cities.containsKey(added.config.id)) LOG.warn("Ignoring added network {}: id in use", added.config.id);
+            else cities.put(added.config.id, added);
         }
         int size = Math.max(0, config.resultCacheSize);
         resultCache = new LinkedHashMap<>(16, 0.75f, true) {
@@ -83,11 +102,13 @@ public class EngineService {
         http.before((req, res) -> {
             res.header("Access-Control-Allow-Origin", config.allowedOrigin);
             res.header("Access-Control-Allow-Headers", "Content-Type");
-            res.header("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
+            res.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
         });
         http.options("/*", (req, res) -> "");
         http.get("/health", (req, res) -> json(res, health()));
-        http.get("/cities", (req, res) -> json(res, cities.values().stream().map(CityNetwork::describe).toList()));
+        http.get("/cities", (req, res) -> json(res, networks().stream().map(CityNetwork::describe).toList()));
+        http.post("/networks", this::addNetwork);
+        http.delete("/networks/:id", this::removeNetwork);
         http.post("/isochrone", this::isochrone);
         http.post("/routes", this::routes);
         http.exception(IllegalArgumentException.class, (e, req, res) -> error(res, 400, e.getMessage()));
@@ -100,18 +121,66 @@ public class EngineService {
         LOG.info("TfC engine service listening on port {}", config.port);
     }
 
-    /** Build or load every city's network, one after another, on a background thread. */
-    public Thread prepareNetworks () {
-        Thread thread = new Thread(() -> cities.values().forEach(CityNetwork::prepare), "network-preparation");
-        thread.setDaemon(false);
-        thread.start();
-        return thread;
+    /** Build or load every network, one after another, on a background thread. */
+    public void prepareNetworks () {
+        for (CityNetwork city : networks()) builder.submit(city::prepare);
+    }
+
+    /** Wait until every network queued so far has been built or loaded, or failed. */
+    void awaitNetworks () throws Exception {
+        builder.submit(() -> { }).get();
     }
 
     public void stop () {
         if (http != null) {
             http.stop();
         }
+        builder.shutdownNow();
+    }
+
+    private List<CityNetwork> networks () {
+        synchronized (cities) {
+            return new ArrayList<>(cities.values());
+        }
+    }
+
+    private Object addNetwork (Request req, Response res) throws Exception {
+        if (!config.allowAddingNetworks) {
+            return error(res, 403, "Adding networks is turned off in this service's configuration.");
+        }
+        CityConfig added = AddedNetworks.receive(req, cacheDirectory, cities.keySet());
+        CityNetwork city = new CityNetwork(added, AddedNetworks.directory(cacheDirectory, added.id), cacheDirectory,
+                true);
+        cities.put(added.id, city);
+        builder.submit(city::prepare);
+        LOG.info("Added network {} ({}); queued for building", added.id, added.name);
+        res.status(201);
+        return json(res, city.describe());
+    }
+
+    private Object removeNetwork (Request req, Response res) throws Exception {
+        String id = req.params("id");
+        CityNetwork city = cities.get(id);
+        if (city == null) throw new IllegalArgumentException("Unknown network " + id);
+        if (!city.added) {
+            return error(res, 403, "The " + id + " network is set in the service's configuration file; remove it there.");
+        }
+        CityNetwork.Status status = city.status();
+        if (status == CityNetwork.Status.BUILDING || status == CityNetwork.Status.LOADING) {
+            return error(res, 409, "The " + id + " network is being prepared; remove it once that has finished.");
+        }
+        routingLock.lock();
+        try {
+            cities.remove(id);
+            synchronized (resultCache) {
+                resultCache.clear();
+            }
+        } finally {
+            routingLock.unlock();
+        }
+        boolean allDeleted = AddedNetworks.delete(cacheDirectory, city);
+        LOG.info("Removed network {}", id);
+        return json(res, Map.of("removed", id, "filesDeleted", allDeleted));
     }
 
     CityNetwork city (String id) {
@@ -127,7 +196,7 @@ public class EngineService {
         h.put("processors", Runtime.getRuntime().availableProcessors());
         h.put("maxMemoryMB", Runtime.getRuntime().maxMemory() >> 20);
         List<Map<String, Object>> c = new ArrayList<>();
-        for (CityNetwork city : cities.values()) {
+        for (CityNetwork city : networks()) {
             Map<String, Object> d = new LinkedHashMap<>();
             d.put("id", city.config.id);
             d.put("status", city.status());
@@ -174,7 +243,8 @@ public class EngineService {
     /** The city named, or the only one; null after writing a 503 response if its network is not ready. */
     private CityNetwork readyCity (String id, Response res) {
         if (id == null) {
-            if (cities.size() == 1) id = cities.keySet().iterator().next();
+            List<CityNetwork> all = networks();
+            if (all.size() == 1) id = all.get(0).config.id;
             else throw new IllegalArgumentException("Give the city.");
         }
         CityNetwork city = cities.get(id);

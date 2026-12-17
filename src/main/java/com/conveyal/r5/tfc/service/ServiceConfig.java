@@ -39,6 +39,12 @@ public class ServiceConfig {
     /** Optional directory of static files (the web interface) served at the root path. */
     public String webDirectory;
 
+    /**
+     * Whether networks can be added from the interface by uploading an OSM extract and GTFS feeds. Their files and
+     * settings are kept in the "added" folder of the cache directory and reloaded at every start.
+     */
+    public boolean allowAddingNetworks = true;
+
     /** Results kept in memory for repeated identical requests. */
     public int resultCacheSize = 32;
 
@@ -56,7 +62,10 @@ public class ServiceConfig {
         public List<String> gtfs = new ArrayList<>();
         /** R5 network build settings (TransportNetworkConfig), for example continuousStopSpacingMeters. */
         public JsonNode network;
-        /** Service date used when a request gives none, as yyyy-mm-dd. It must fall within the feeds' calendars. */
+        /**
+         * Service date used when a request gives none, as yyyy-mm-dd. It must fall within the feeds' calendars. If
+         * missing, the date on which the most services run is used.
+         */
         public String defaultDate;
         /**
          * Area to give results for, as [west, south, east, north] in degrees. By default every transit stop with a

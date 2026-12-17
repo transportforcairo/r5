@@ -31,7 +31,7 @@ public class IsochroneComputer {
 
     /** Check the request and fill in defaults. Throws IllegalArgumentException with a message for the caller. */
     static void validate (IsochroneRequest r, CityNetwork city) {
-        if (r.date == null) r.date = city.config.defaultDate;
+        if (r.date == null) r.date = city.defaultDate();
         if (r.date == null) throw new IllegalArgumentException("No date given and the city has no default date.");
         LocalDate.parse(r.date);
         int from = seconds(r.fromTime), to = seconds(r.toTime);
