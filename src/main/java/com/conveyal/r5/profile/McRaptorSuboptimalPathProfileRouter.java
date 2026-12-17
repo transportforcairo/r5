@@ -151,8 +151,10 @@ public class McRaptorSuboptimalPathProfileRouter {
     /** A router for the same search, with its own search state, to run some of the departure times on another thread. */
     private McRaptorSuboptimalPathProfileRouter copyForAnotherThread () {
         McRaptorSuboptimalPathProfileRouter copy = new McRaptorSuboptimalPathProfileRouter(
-                network, request, accessTimes, null, listSupplier, null, false);
+                network, request, accessTimes, egressTimes, listSupplier, null, false);
         copy.collators = collators;
+        // Only read during the search, so it can be shared.
+        copy.patternsNearDestination = patternsNearDestination;
         return copy;
     }
 
@@ -210,20 +212,30 @@ public class McRaptorSuboptimalPathProfileRouter {
         // runs an iteration and are repeatable from one run to the next.
         long seedBase = Double.hashCode(request.fromLat) ^ ((long) Double.hashCode(request.fromLon) << 32);
 
-        // Departure times are independent searches. Run them on several threads when nothing needs the states
-        // themselves (as point-to-point queries do) and the fare calculator can be shared between threads.
-        boolean parallel = egressTimes == null && !saveFinalStates && nIterations > 1
+        // Departure times are independent searches, each with its own seed. Run them on several threads when the fare
+        // calculator can be shared between threads; the states found at the destination (in point-to-point queries)
+        // are gathered in departure order afterwards, as a single thread would have produced them.
+        boolean parallel = nIterations > 1
                 && request.inRoutingFareCalculator != null && request.inRoutingFareCalculator.isThreadSafe()
                 && Runtime.getRuntime().availableProcessors() > 1;
         if (parallel) {
             ThreadLocal<McRaptorSuboptimalPathProfileRouter> routers =
                     ThreadLocal.withInitial(this::copyForAnotherThread);
             final List<Integer> times = departureTimes;
+            @SuppressWarnings("unchecked")
+            Collection<McRaptorState>[] statesAtDestination = new Collection[nIterations];
             IntStream.range(0, nIterations).parallel().forEach(n -> {
                 McRaptorSuboptimalPathProfileRouter router = routers.get();
                 router.searchOneDepartureTime(times.get(n), seedBase + n);
+                if (egressTimes != null) statesAtDestination[n] = router.doPropagationToDestination(times.get(n));
                 collatedTimes[n] = router.collateTravelTimes(times.get(n));
             });
+            if (egressTimes != null) {
+                for (int n = 0; n < nIterations; n++) {
+                    codominatingStatesToBeReturned.addAll(statesAtDestination[n]);
+                    if (saveFinalStates) finalStatesByDepartureTime.put(times.get(n), statesAtDestination[n]);
+                }
+            }
         } else {
             for (int n = 0; n < nIterations; n++) {
                 departureTime = departureTimes.get(n);
