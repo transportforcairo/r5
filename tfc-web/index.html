@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <title>Fare-aware accessibility · Transport for Cairo</title>
   <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="img/tfc-logo.png">
   <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
   <link rel="stylesheet" href="style.css">
   <script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
@@ -11,13 +12,23 @@
 <body>
 <aside id="panel">
   <header>
-    <h1>Fare-aware accessibility</h1>
-    <p class="subtitle">Transport for Cairo · proof of concept</p>
+    <img class="logo" src="img/tfc-logo.png" alt="Transport for Cairo">
+    <div class="title-row">
+      <h1>Fare-aware accessibility</h1>
+      <button id="help-open" class="link">How to use</button>
+    </div>
+    <p class="subtitle">Where can you get to, in how long, for how much? · Proof of concept</p>
   </header>
 
   <section>
-    <label>City <select id="city"></select></label>
+    <h2>Network</h2>
+    <p class="muted">The street map and public transport timetables (GTFS feeds) used for the calculation.</p>
+    <select id="city" aria-label="Network"></select>
     <div id="city-status" class="muted"></div>
+    <div class="links">
+      <button id="add-open" class="link">Add a network from your own files</button>
+      <button id="remove-network" class="link danger" hidden>Remove this network</button>
+    </div>
   </section>
 
   <section>
@@ -54,7 +65,7 @@
   </section>
 
   <section>
-    <button id="run" disabled>Click the map to choose an origin</button>
+    <button id="run" disabled>Click the map to choose a starting point</button>
     <div id="progress" hidden>
       <div class="bar"><div class="fill"></div></div>
       <div id="progress-text" class="muted"></div>
@@ -76,13 +87,89 @@
       <tbody></tbody>
     </table>
     <p id="computed" class="muted"></p>
-    <p class="muted">Hover over the map to read the travel time to a place on each budget.</p>
     <button id="download" class="secondary">Download isochrones (GeoJSON)</button>
+  </section>
+
+  <section id="routes" hidden>
+    <h2>Trip to the chosen place</h2>
+    <p id="routes-context" class="muted"></p>
+    <div id="routes-progress" class="muted" hidden>Finding routes…</div>
+    <div id="routes-list"></div>
   </section>
 
   <section id="about" class="muted small"></section>
 </aside>
-<main id="map"></main>
+
+<main id="map">
+  <div id="mode" class="mode" hidden>
+    <span>Click on the map to</span>
+    <label><input type="radio" name="mode" value="origin"> move the starting point</label>
+    <label><input type="radio" name="mode" value="destination" checked> see the routes to a place</label>
+  </div>
+</main>
+
+<dialog id="help">
+  <h2>How to use this tool</h2>
+  <p>The tool shows where people can travel by public transport and on foot from one place, within a time limit and
+    a fare budget, using the timetables and fares in the network's GTFS feeds.</p>
+  <ol>
+    <li><strong>Choose a network.</strong> A network is a street map and the public transport timetables for one
+      area. Greater Cairo is set up already; you can add another from your own files.</li>
+    <li><strong>Set the trip.</strong> Choose the date and the departure window. The tool tries several departure
+      times in the window and reports the typical (median) travel time, so waiting for a bus counts.</li>
+    <li><strong>Set fare budgets.</strong> Each budget gives its own map: the areas reachable without spending more
+      than that on fares for the whole trip.</li>
+    <li><strong>Click the map</strong> to choose the starting point. The calculation takes a few seconds.</li>
+    <li><strong>Explore the result.</strong> Move the sliders to change the travel time and the budget shown. Darker
+      orange is reachable on the selected budget; lighter shading shows the other budgets. Hover over the map to
+      read the travel time on each budget.</li>
+    <li><strong>See the routes.</strong> After the first result, click any place to list the ways to get there within
+      the selected budget, with their time and fare. Click a route to draw it. To move the starting point, drag the
+      blue pin or switch the click mode at the top of the map.</li>
+    <li><strong>Save the result</strong> as GeoJSON for QGIS or a report.</li>
+  </ol>
+  <p class="muted">Results are only as good as the feeds: check the notes under the controls for placeholder fares and
+    other limits of the selected network.</p>
+  <form method="dialog"><button>Start</button></form>
+</dialog>
+
+<dialog id="add">
+  <form id="add-form">
+    <h2>Add a network</h2>
+    <p class="muted">Upload a street map and one or more GTFS feeds. The network is built on this computer, which
+      takes from under a minute for a town to about three minutes for Greater Cairo. It is kept for later visits.</p>
+    <label>Name <input name="name" type="text" required placeholder="Alexandria, 2026 survey"></label>
+    <label>Street map: OpenStreetMap extract (.osm.pbf) covering the whole area
+      <input name="osm" type="file" accept=".pbf" required></label>
+    <label>Public transport timetables: GTFS feeds (.zip), one or more
+      <input name="gtfs" type="file" accept=".zip" multiple required></label>
+    <div class="row">
+      <label>Currency <input name="currency" type="text" value="EGP" maxlength="3"></label>
+      <label>Fare per ride without GTFS fares <input name="defaultFare" type="number" min="0" step="0.5"
+        placeholder="free"></label>
+    </div>
+    <div class="row">
+      <label>Hail-and-ride points every (m) <input name="continuousStopSpacingMeters" type="number" min="20"
+        max="2000" step="10" placeholder="off"></label>
+      <label>Default date <input name="defaultDate" type="date"></label>
+    </div>
+    <p class="muted">Hail-and-ride points let riders board and alight between stops where the feed allows it
+      (continuous pick-up and drop-off); 100 m suits Cairo. Without a default date, the date with the most services
+      in the feeds is used.</p>
+    <label>Notes shown with every result <input name="notes" type="text"
+      placeholder="Microbus fares are estimates from the 2026 survey."></label>
+    <div id="add-progress" hidden>
+      <div class="bar"><div class="fill"></div></div>
+      <div id="add-progress-text" class="muted"></div>
+    </div>
+    <div id="add-error" class="error" hidden></div>
+    <div class="row buttons">
+      <button type="button" id="add-cancel" class="secondary">Cancel</button>
+      <button type="submit" id="add-submit">Upload and build</button>
+    </div>
+  </form>
+</dialog>
+
 <script type="module" src="app.js"></script>
 </body>
 </html>

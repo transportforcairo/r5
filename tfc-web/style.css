@@ -18,7 +18,7 @@ body { display: flex; }
 }
 #map { flex: 1; height: 100%; }
 h1, h2 { font-family: Tahoma, "Segoe UI", sans-serif; font-weight: normal; margin: 0; }
-h1 { font-size: 20px; color: var(--blue); }
+h1 { font-size: 19px; color: var(--blue); }
 h2 { font-size: 14px; margin-bottom: 6px; text-transform: none; color: var(--text); }
 .subtitle { margin: 2px 0 0; font-size: 13px; }
 section { margin-top: 16px; }
@@ -51,3 +51,62 @@ tr.selected td { font-weight: bold; }
 tr.selected td .minibar { background: var(--orange); }
 tr { cursor: pointer; }
 .maplibregl-popup-content { font-family: inherit; color: var(--text); font-size: 12px; }
+
+/* Header */
+.logo { display: block; height: 38px; width: auto; margin-bottom: 12px; }
+.title-row { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+button.link {
+  width: auto; padding: 0; background: none; color: var(--blue); font-size: 13px; text-decoration: underline;
+  border-radius: 0;
+}
+button.link.danger { color: #B03A2E; }
+.links { display: flex; justify-content: space-between; gap: 10px; margin-top: 6px; }
+section > select { margin: 4px 0 4px; }
+section > h2 + p.muted { margin: 0 0 4px; }
+
+/* Click mode on the map */
+#map { position: relative; }
+.mode {
+  position: absolute; z-index: 2; top: 10px; left: 50%; transform: translateX(-50%);
+  display: flex; align-items: center; gap: 12px; padding: 6px 12px; font-size: 13px;
+  background: white; border-radius: 4px; box-shadow: 0 1px 4px rgba(0, 0, 0, 0.2);
+}
+.mode label { display: flex; align-items: center; gap: 4px; margin: 0; cursor: pointer; }
+.mode input { accent-color: var(--orange); }
+
+/* Route options */
+.option {
+  background: white; border: 1px solid var(--grey); border-radius: 4px; padding: 8px 10px; margin-bottom: 8px;
+  cursor: pointer; font-size: 13px;
+}
+.option.selected { border-color: var(--orange); box-shadow: inset 3px 0 0 var(--orange); }
+.option-head { display: flex; justify-content: space-between; margin-bottom: 6px; }
+.option-time { font-size: 15px; color: var(--text); }
+.option-fare { font-size: 15px; color: var(--orange-strong); }
+.chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.chip { padding: 2px 6px; border-radius: 3px; font-size: 12px; white-space: nowrap; }
+.chip.walk { background: var(--off-white); border: 1px dashed #A4A4A4; }
+.chip.ride { background: var(--orange); color: white; }
+.sep { color: #A4A4A4; }
+ol.legs { margin: 8px 0 4px; padding-left: 18px; line-height: 1.45; }
+ol.legs li { margin-bottom: 3px; }
+
+/* Dialogs */
+dialog {
+  max-width: 560px; border: none; border-radius: 6px; padding: 20px 24px; color: var(--text);
+  box-shadow: 0 6px 30px rgba(0, 0, 0, 0.25); font-size: 14px; line-height: 1.45;
+}
+dialog::backdrop { background: rgba(0, 0, 0, 0.35); }
+dialog h2 { font-size: 18px; color: var(--blue); margin-bottom: 10px; }
+dialog ol { padding-left: 20px; }
+dialog li { margin-bottom: 6px; }
+dialog form[method=dialog] button { margin-top: 8px; }
+dialog input[type=file], dialog input[type=number] {
+  display: block; width: 100%; margin-top: 3px; padding: 5px 6px; font: inherit; color: var(--text);
+  border: 1px solid #BFBFBF; border-radius: 3px; background: white;
+}
+.buttons { margin-top: 12px; }
+.buttons button { flex: 1; }
+.buttons button.secondary { margin-top: 0; }
+
+[hidden] { display: none !important; }

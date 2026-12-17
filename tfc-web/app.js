@@ -7,6 +7,7 @@ const $ = (id) => document.getElementById(id);
 
 const state = {
   cities: [], city: null, origin: null, result: null, caps: [], lastMillis: null, request: null, running: false,
+  destination: null, routes: null, routesToken: 0,
 };
 
 // ---------------------------------------------------------------- map
@@ -20,6 +21,7 @@ map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-ri
 map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
 const marker = new maplibregl.Marker({ color: "#1441BC", draggable: true });
 marker.on("dragend", () => setOrigin(marker.getLngLat()));
+const destinationMarker = new maplibregl.Marker({ color: "#ED7D2D" });
 const popup = new maplibregl.Popup({ closeButton: false, closeOnClick: false, offset: 8 });
 
 map.on("load", () => {
@@ -37,16 +39,31 @@ map.on("load", () => {
     paint: { "fill-color": "#EE7D2F", "fill-opacity": 0.35 } });
   map.addLayer({ id: "selected-line", type: "line", source: "selected",
     paint: { "line-color": "#ED7D2D", "line-width": 2 } });
+  // The route option being shown: walks dashed grey, rides in strong orange, boarding and alighting places as blue
+  // stops.
+  map.addSource("route", { type: "geojson", data: empty });
+  map.addLayer({ id: "route-walk", type: "line", source: "route", filter: ["==", ["get", "type"], "walk"],
+    paint: { "line-color": "#1441BC", "line-width": 2.5, "line-dasharray": [1, 1.5] } });
+  map.addLayer({ id: "route-ride-casing", type: "line", source: "route", filter: ["==", ["get", "type"], "ride"],
+    layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#595959", "line-width": 7 } });
+  map.addLayer({ id: "route-ride", type: "line", source: "route", filter: ["==", ["get", "type"], "ride"],
+    layout: { "line-cap": "round", "line-join": "round" }, paint: { "line-color": "#ED7D2D", "line-width": 4 } });
+  map.addLayer({ id: "route-stops", type: "circle", source: "route", filter: ["==", ["get", "type"], "stop"],
+    paint: { "circle-radius": 5, "circle-color": "#1441BC", "circle-stroke-color": "#FFFFFF", "circle-stroke-width": 2 } });
   loadCities();
 });
 
-map.on("click", (e) => setOrigin(e.lngLat));
+map.on("click", (e) => {
+  const mode = document.querySelector("input[name=mode]:checked").value;
+  if (!state.result || mode === "origin") setOrigin(e.lngLat);
+  else setDestination(e.lngLat);
+});
 map.on("mousemove", (e) => showCell(e.lngLat));
 map.on("mouseout", () => { popup.remove(); });
 
 // ---------------------------------------------------------------- cities
 
-async function loadCities () {
+async function loadCities (selectId) {
   try {
     const response = await fetch(API + "/cities");
     state.cities = await response.json();
@@ -54,36 +71,76 @@ async function loadCities () {
     showError("Cannot reach the engine service: " + e.message);
     return;
   }
+  const keep = selectId || state.city?.id || state.cities[0]?.id;
   const select = $("city");
   select.innerHTML = "";
   for (const c of state.cities) {
     const option = document.createElement("option");
     option.value = c.id;
-    option.textContent = c.name || c.id;
+    const status = c.status === "READY" ? "" : c.status === "FAILED" ? " (failed)" : " (being built…)";
+    option.textContent = (c.name || c.id) + status;
     select.appendChild(option);
   }
-  selectCity(state.cities[0]?.id);
+  select.value = keep;
+  selectCity(select.value);
+  // Keep checking while any network is being built or loaded.
+  clearTimeout(loadCities.timer);
+  if (state.cities.some((c) => !["READY", "FAILED"].includes(c.status))) {
+    loadCities.timer = setTimeout(() => loadCities(), 5000);
+  }
 }
 
 function selectCity (id) {
   const city = state.cities.find((c) => c.id === id);
+  const changed = state.city?.id !== city?.id;
   state.city = city;
   if (!city) return;
-  $("date").value = city.defaultDate || "";
+  if (changed) {
+    $("date").value = city.defaultDate || "";
+    clearResult();
+  } else if (!$("date").value && city.defaultDate) {
+    $("date").value = city.defaultDate;            // known once a new network is built
+  }
   document.querySelectorAll(".currency").forEach((e) => (e.textContent = city.currency));
+  $("remove-network").hidden = !city.added;
   const ready = city.status === "READY";
-  $("city-status").textContent = ready
-    ? `${city.stops.toLocaleString("en-GB")} stops and hop points`
-    : `Network ${city.status.toLowerCase()}; this page will retry.`;
-  if (!ready) { setTimeout(loadCities, 10000); return; }
+  const feeds = Object.keys(city.inputs || {}).join(", ");
+  if (ready) {
+    $("city-status").textContent = `${city.stops.toLocaleString("en-GB")} stops and hail-and-ride points`
+      + `${feeds ? " from " + feeds : ""}.`;
+  } else if (city.status === "FAILED") {
+    $("city-status").textContent = "This network could not be built: " + (city.error || "unknown error");
+  } else {
+    $("city-status").textContent = city.status === "BUILDING"
+      ? "Building this network from its files; it will be ready in a few minutes."
+      : "Loading this network; it will be ready shortly.";
+  }
+  $("about").innerHTML = ready ? aboutText(city) : "";
+  updateRunButton();
+  if (!ready) return;
   const [w, s, e, n] = city.bounds;
   map.getSource("bounds").setData({ type: "Feature", geometry: { type: "Polygon",
     coordinates: [[[w, s], [e, s], [e, n], [w, n], [w, s]]] } });
-  if (!state.origin) map.fitBounds([[w, s], [e, n]], { padding: 20, duration: 0 });
-  $("about").innerHTML = aboutText(city);
-  updateRunButton();
+  if (changed || !state.origin) map.fitBounds([[w, s], [e, n]], { padding: 20, duration: 0 });
 }
 $("city").addEventListener("change", (e) => selectCity(e.target.value));
+
+function clearResult () {
+  state.result = null;
+  state.origin = null;
+  state.destination = null;
+  fitNext = true;
+  marker.remove();
+  destinationMarker.remove();
+  $("view").hidden = true;
+  $("routes").hidden = true;
+  $("mode").hidden = true;
+  if (map.getSource("selected")) {
+    const empty = { type: "FeatureCollection", features: [] };
+    for (const id of ["selected", "budgets", "route"]) map.getSource(id).setData(empty);
+    emphasiseRoute(false);
+  }
+}
 
 function aboutText (city, provenance) {
   const lines = [];
@@ -122,7 +179,8 @@ function readCaps () {
 function updateRunButton () {
   const b = $("run");
   b.disabled = !state.origin || state.running || state.city?.status !== "READY";
-  b.textContent = state.running ? "Calculating…" : state.origin ? "Recalculate" : "Click the map to choose an origin";
+  b.textContent = state.running ? "Calculating…" : state.origin ? "Recalculate"
+    : "Click the map to choose a starting point";
 }
 $("run").addEventListener("click", run);
 
@@ -151,6 +209,8 @@ async function run () {
     state.caps = body.results.map((r) => r.fareCap);
     state.lastMillis = body.computeMillis;
     showResult();
+    $("mode").hidden = false;
+    if (state.destination) explainRoutes();
   } catch (e) {
     showError(e.message);
   } finally {
@@ -213,6 +273,7 @@ function bbox (multiPolygon) {
 
 $("cutoff").addEventListener("input", redraw);
 $("budget").addEventListener("input", redraw);
+$("budget").addEventListener("change", () => { if (state.destination) explainRoutes(); });
 $("show-others").addEventListener("change", redraw);
 
 function redraw () {
@@ -237,7 +298,11 @@ function redraw () {
     if (i === selected) tr.className = "selected";
     tr.innerHTML = `<td>${capLabel(state.caps[i])}</td><td>${a.toLocaleString("en-GB", { maximumFractionDigits: 0 })} km²</td>`
       + `<td class="barcell"><div class="minibar" style="width:${(100 * a / largest).toFixed(1)}%"></div></td>`;
-    tr.addEventListener("click", () => { $("budget").value = i; redraw(); });
+    tr.addEventListener("click", () => {
+      $("budget").value = i;
+      redraw();
+      if (state.destination) explainRoutes();
+    });
     tbody.appendChild(tr);
   });
 }
@@ -295,6 +360,207 @@ $("download").addEventListener("click", () => {
   a.download = `isochrones_${r.city}_${cutoff}min.geojson`;
   a.click();
   URL.revokeObjectURL(a.href);
+});
+
+// ---------------------------------------------------------------- routes
+
+function setDestination (lngLat) {
+  state.destination = { lat: lngLat.lat, lon: lngLat.lng };
+  destinationMarker.setLngLat(lngLat).addTo(map);
+  explainRoutes();
+}
+
+/** Ask for the route options to the destination within the selected budget, with the trip settings of the result. */
+async function explainRoutes () {
+  const r = state.result;
+  if (!r || !state.destination) return;
+  const cap = state.caps[+$("budget").value];
+  const request = {
+    city: r.request.city, fromLat: state.origin.lat, fromLon: state.origin.lon,
+    toLat: state.destination.lat, toLon: state.destination.lon, date: r.request.date,
+    fromTime: r.request.fromTime, toTime: r.request.toTime, maxTripMinutes: r.request.maxTripMinutes,
+    samples: Math.min(r.request.samples, 10),
+  };
+  if (cap != null && cap < NO_LIMIT) request.maxFare = cap;
+  const token = ++state.routesToken;
+  $("routes").hidden = false;
+  $("routes-progress").hidden = false;
+  $("routes-list").innerHTML = "";
+  $("routes-context").textContent = `${cap == null ? "Any fare" : cap >= NO_LIMIT ? "No fare limit"
+    : "Within " + money(cap)}, leaving between ${request.fromTime} and ${request.toTime}.`;
+  map.getSource("route").setData({ type: "FeatureCollection", features: [] });
+  try {
+    const response = await fetch(API + "/routes", {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(request),
+    });
+    const body = await response.json();
+    if (token !== state.routesToken) return;              // a newer request has been made
+    if (!response.ok) throw new Error(body.error || response.statusText);
+    state.routes = body;
+    showRoutes();
+  } catch (e) {
+    if (token === state.routesToken) $("routes-list").innerHTML = `<p class="error">${escapeHtml(e.message)}</p>`;
+  } finally {
+    if (token === state.routesToken) $("routes-progress").hidden = true;
+  }
+}
+
+function showRoutes () {
+  const list = $("routes-list");
+  const options = state.routes.options;
+  list.innerHTML = "";
+  if (!options.length) {
+    list.innerHTML = `<p class="muted">No way to get there within ${state.routes.request.maxTripMinutes} min`
+      + " on this budget. Try a higher budget or a longer trip.</p>";
+    return;
+  }
+  options.forEach((o, i) => {
+    const card = document.createElement("div");
+    card.className = "option";
+    const time = o.minSeconds === o.maxSeconds ? minutes(o.medianSeconds)
+      : `${minutes(o.medianSeconds)} <span class="muted">(${minutes(o.minSeconds)} – ${minutes(o.maxSeconds)})</span>`;
+    const fare = o.lowestFare === o.highestFare ? money(o.lowestFare)
+      : `${money(o.lowestFare)} – ${money(o.highestFare)}`;
+    const found = o.departuresFound == null ? ""
+      : `<div class="muted">Best for its fare at ${o.departuresFound} of ${o.departuresSampled} departure times`
+        + ` tried, for example leaving at ${o.typicalDeparture}.</div>`;
+    card.innerHTML = `<div class="option-head"><span class="option-time">${time}</span>`
+      + `<span class="option-fare">${o.lowestFare === 0 && o.highestFare === 0 ? "Free" : fare}</span></div>`
+      + `<div class="chips">${o.legs.map(chip).join('<span class="sep">›</span>')}</div>`
+      + `<ol class="legs" hidden>${o.legs.map(legText).join("")}</ol>${found}`;
+    card.addEventListener("click", () => selectRoute(i));
+    list.appendChild(card);
+  });
+  selectRoute(0);
+}
+
+function selectRoute (index) {
+  const cards = [...$("routes-list").querySelectorAll(".option")];
+  cards.forEach((c, i) => {
+    c.classList.toggle("selected", i === index);
+    c.querySelector(".legs").hidden = i !== index;
+  });
+  const option = state.routes.options[index];
+  const features = [];
+  const from = [state.origin.lon, state.origin.lat];
+  const to = [state.destination.lon, state.destination.lat];
+  for (const leg of option.legs) {
+    const coordinates = leg.geometry || [from, to];
+    features.push({ type: "Feature", properties: { type: leg.type },
+      geometry: { type: "LineString", coordinates } });
+    if (leg.type === "ride") {
+      for (const p of [leg.board, leg.alight].filter((p) => p.lon != null)) {
+        features.push({ type: "Feature", properties: { type: "stop", name: p.name },
+          geometry: { type: "Point", coordinates: [p.lon, p.lat] } });
+      }
+    }
+  }
+  map.getSource("route").setData({ type: "FeatureCollection", features });
+  emphasiseRoute(true);
+  const b = bbox([[features.filter((f) => f.geometry.type === "LineString").flatMap((f) => f.geometry.coordinates)]]);
+  if (b) map.fitBounds(b, { padding: 60, maxZoom: 15 });
+}
+
+// While a route is shown, fade the isochrones so the route stands out.
+function emphasiseRoute (on) {
+  map.setPaintProperty("budgets-fill", "fill-opacity", on ? 0.1 : 0.22);
+  map.setPaintProperty("selected-fill", "fill-opacity", on ? 0.15 : 0.35);
+  map.setPaintProperty("selected-line", "line-opacity", on ? 0.4 : 1);
+}
+
+function chip (leg) {
+  if (leg.type === "walk") return `<span class="chip walk">Walk ${minutes(leg.seconds)}</span>`;
+  return `<span class="chip ride" title="${escapeHtml(leg.routeLongName || leg.agency || "")}">`
+    + `${escapeHtml(routeLabel(leg))}</span>`;
+}
+
+function legText (leg) {
+  if (leg.type === "walk") {
+    return `<li>Walk ${minutes(leg.seconds)}${leg.to ? " to " + escapeHtml(leg.to.name) : " to the destination"}.</li>`;
+  }
+  const wait = leg.waitSeconds ? ` Wait about ${minutes(leg.waitSeconds)}.` : "";
+  const fare = leg.fareChange > 0 ? `Pay ${money(leg.fareChange)}.` : leg.fareChange < 0
+    ? `Fare adjusted by ${money(leg.fareChange)}.` : "No extra fare.";
+  const agency = leg.agency ? ` (${escapeHtml(leg.agency)})` : "";
+  return `<li>${wait} Take ${escapeHtml(routeLabel(leg))}${agency}`
+    + ` at ${leg.boardTime} from ${escapeHtml(leg.board.name)};`
+    + ` get off ${leg.alight.onStreet ? "on" : "at"} ${escapeHtml(leg.alight.name)}`
+    + ` at ${leg.alightTime} (${minutes(leg.seconds)}). ${fare}</li>`;
+}
+
+// Route names such as "Minibus 146" already say what they are; bare numbers get the mode in front.
+function routeLabel (leg) {
+  const route = leg.route || "";
+  return /^[\d\s\-\/A-Za-z]{0,4}$/.test(route) ? `${modeName(leg.mode)} ${route}`.trim() : route;
+}
+
+function modeName (mode) {
+  return { bus: "Bus", metro: "Metro", rail: "Train", tram: "Tram", ferry: "Ferry" }[mode] || "Service";
+}
+function minutes (seconds) { return `${Math.max(1, Math.round(seconds / 60))} min`; }
+
+// ---------------------------------------------------------------- help and networks
+
+$("help-open").addEventListener("click", () => $("help").showModal());
+if (!localStorage.getItem("tfc-help-seen")) {
+  $("help").showModal();
+  localStorage.setItem("tfc-help-seen", "1");
+}
+
+$("add-open").addEventListener("click", () => {
+  $("add-form").reset();
+  $("add-error").hidden = true;
+  $("add-progress").hidden = true;
+  $("add-submit").disabled = false;
+  $("add").showModal();
+});
+$("add-cancel").addEventListener("click", () => $("add").close());
+
+// Upload with XMLHttpRequest rather than fetch, to show the upload's progress: street maps can be large.
+$("add-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  const form = new FormData($("add-form"));
+  const xhr = new XMLHttpRequest();
+  xhr.open("POST", API + "/networks");
+  $("add-error").hidden = true;
+  $("add-progress").hidden = false;
+  $("add-submit").disabled = true;
+  const fill = $("add-progress").querySelector(".fill");
+  xhr.upload.onprogress = (p) => {
+    if (!p.lengthComputable) return;
+    fill.style.width = `${Math.round(100 * p.loaded / p.total)}%`;
+    $("add-progress-text").textContent = `Uploading: ${(p.loaded / 1e6).toFixed(1)} of ${(p.total / 1e6).toFixed(1)} MB`;
+  };
+  xhr.onload = () => {
+    let body = {};
+    try { body = JSON.parse(xhr.responseText); } catch (_) { /* not JSON */ }
+    if (xhr.status === 201) {
+      $("add").close();
+      loadCities(body.id);
+    } else {
+      $("add-error").textContent = body.error || `The upload failed (${xhr.status}).`;
+      $("add-error").hidden = false;
+      $("add-progress").hidden = true;
+      $("add-submit").disabled = false;
+    }
+  };
+  xhr.onerror = () => {
+    $("add-error").textContent = "The upload failed: cannot reach the engine service.";
+    $("add-error").hidden = false;
+    $("add-submit").disabled = false;
+  };
+  xhr.send(form);
+});
+
+$("remove-network").addEventListener("click", async () => {
+  const city = state.city;
+  if (!city?.added) return;
+  if (!confirm(`Remove the network "${city.name}" and delete its uploaded files from this computer?`)) return;
+  const response = await fetch(API + "/networks/" + encodeURIComponent(city.id), { method: "DELETE" });
+  const body = await response.json();
+  if (!response.ok) { showError(body.error || response.statusText); return; }
+  state.city = null;
+  loadCities(state.cities.find((c) => c.id !== city.id)?.id);
 });
 
 // ---------------------------------------------------------------- helpers
