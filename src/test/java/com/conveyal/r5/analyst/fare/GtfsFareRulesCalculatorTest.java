@@ -186,6 +186,35 @@ public class GtfsFareRulesCalculatorTest {
         assertEquals(1200, calculator.priceRides(three, index, NO_LIMIT).cumulativeFarePaid);
     }
 
+    /**
+     * Fares match ids of any form, and ids that no fare names (or missing zones) match only blank fields. Ids are
+     * matched by codes the fare index gives them, so this checks the codes behave as the ids themselves.
+     */
+    @Test
+    public void idsOfAnyFormAndUnknownIdsMatchAsText () {
+        Map<String, Fare> fares = new HashMap<>();
+        addFare(fares, "Z", 7, UNLIMITED, 0, "Line 3", "م-12", "007");
+        addFare(fares, "ANY_ORIGIN", 4, UNLIMITED, 0, "R-9", null, "X");
+        GtfsFareRulesCalculator calculator = new GtfsFareRulesCalculator();
+        calculator.defaultFare = 1.0;
+        FareIndex index = new FareIndex(fares, 100);
+        assertEquals(700, calculator.priceRides(List.of(ride("Line 3", "A", "م-12", "007", 0, 600)), index, NO_LIMIT)
+                .cumulativeFarePaid);
+        // "7" is not "007", and a route or zone no fare names falls back to the default fare.
+        assertEquals(100, calculator.priceRides(List.of(ride("Line 3", "A", "م-12", "7", 0, 600)), index, NO_LIMIT)
+                .cumulativeFarePaid);
+        assertEquals(100, calculator.priceRides(List.of(ride("Line 4", "A", "م-12", "007", 0, 600)), index, NO_LIMIT)
+                .cumulativeFarePaid);
+        // A blank origin matches a zone no fare names, and a stop without a zone.
+        assertEquals(400, calculator.priceRides(List.of(ride("R-9", "A", "Q", "X", 0, 600)), index, NO_LIMIT)
+                .cumulativeFarePaid);
+        assertEquals(400, calculator.priceRides(List.of(ride("R-9", "A", null, "X", 0, 600)), index, NO_LIMIT)
+                .cumulativeFarePaid);
+        // A stop without a zone does not match a named origin.
+        assertEquals(100, calculator.priceRides(List.of(ride("Line 3", "A", null, "007", 0, 600)), index, NO_LIMIT)
+                .cumulativeFarePaid);
+    }
+
     private static void addFare (
             Map<String, Fare> fares, String fareId, double price, int transfers, int transferDuration,
             String routeId, String origin, String destination
