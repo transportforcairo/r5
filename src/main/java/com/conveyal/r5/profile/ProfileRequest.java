@@ -25,6 +25,7 @@ import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.temporal.ChronoUnit;
 import java.util.EnumSet;
+import java.util.Set;
 
 /**
  * All the modifiable parameters for profile routing.
@@ -207,6 +208,16 @@ public class ProfileRequest implements Serializable, Cloneable {
      */
     @JsonInclude(JsonInclude.Include.NON_DEFAULT)
     public boolean reverseSearch = false;
+
+    /**
+     * IDs of feeds whose continuous stopping (hail-and-ride: GTFS continuous_pickup and continuous_drop_off) is ignored
+     * in this search: their vehicles pick up and drop off only at stops, as if the feeds did not allow continuous
+     * stopping. The network's hop points stay but are not served, so the same network answers with and without
+     * hail-and-ride. Null or empty uses continuous stopping wherever the network has it. NON_EMPTY allows the broker to
+     * talk to older workers.
+     */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    public Set<String> continuousStoppingOffForFeeds;
 
     /**
      * Maximum fare for constraining monetary cost of paths during search in Analysis.

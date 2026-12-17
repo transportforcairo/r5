@@ -1,5 +1,8 @@
 package com.conveyal.r5.tfc.service;
 
+import java.util.ArrayList;
+import java.util.List;
+
 /**
  * A request to explain how to travel between two places: the route options found over a departure window, with their
  * travel times and fares.
@@ -23,4 +26,6 @@ public class RoutesRequest {
     public int maxWalkMinutes = 20;
     /** At most this many route options are returned. */
     public int maxOptions = 6;
+    /** IDs of feeds whose hail-and-ride is switched off (see IsochroneRequest.hailAndRideOff). */
+    public List<String> hailAndRideOff = new ArrayList<>();
 }

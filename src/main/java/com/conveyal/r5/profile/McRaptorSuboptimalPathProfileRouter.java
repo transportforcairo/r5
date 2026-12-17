@@ -61,6 +61,9 @@ public class McRaptorSuboptimalPathProfileRouter {
 
     private TransportNetwork network;
     private ProfileRequest request;
+
+    /// Patterns whose hop points this search ignores (see ProfileRequest.continuousStoppingOffForFeeds).
+    private final BitSet continuousStoppingOff;
     private Map<LegMode, TIntIntMap> accessTimes;
     private Map<LegMode, TIntIntMap> egressTimes = null;
     /**
@@ -119,6 +122,8 @@ public class McRaptorSuboptimalPathProfileRouter {
                                                 boolean saveFinalStates) {
         this.network = network;
         this.request = req;
+        this.continuousStoppingOff =
+                network.transitLayer.patternsWithContinuousStoppingOff(req.continuousStoppingOffForFeeds);
         this.accessTimes = accessTimes;
         this.egressTimes = egressTimes;
         this.listSupplier = listSupplier;
@@ -410,7 +415,8 @@ public class McRaptorSuboptimalPathProfileRouter {
                 int stop = pattern.stops[stopPositionInPattern];
 
                 // First alight and board at the hop points (continuous stopping) on the hop arriving at this stop.
-                if (stopPositionInPattern > 0 && pattern.hopPointsOnHop(stopPositionInPattern - 1) != null) {
+                if (stopPositionInPattern > 0 && !continuousStoppingOff.get(patIdx)
+                        && pattern.hopPointsOnHop(stopPositionInPattern - 1) != null) {
                     rideThroughHopPoints(pattern, patIdx, stopPositionInPattern - 1, riders, bestStatesBeforeRound);
                 }
                 // Skips stops that don't allow wheelchair users if this is wanted in request

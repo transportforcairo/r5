@@ -66,6 +66,16 @@
       Leave the budgets empty to ignore fares altogether (time-only routing).</p>
   </section>
 
+  <section id="hail" hidden>
+    <h2>Hail-and-ride</h2>
+    <p class="muted">Where a feed allows it (continuous pick-up and drop-off), riders board and alight anywhere along
+      the route, not only at stops. Untick a feed to see its routes as stops only.</p>
+    <div id="hail-feeds"></div>
+    <label class="check"><input id="hail-compare" type="checkbox"> Compare with no hail-and-ride at all</label>
+    <p class="muted">The comparison shows the area reached only thanks to hail-and-ride. It roughly doubles the
+      calculation time.</p>
+  </section>
+
   <section>
     <button id="run" disabled>Click the map to choose a starting point</button>
     <div id="progress" hidden>
@@ -84,8 +94,11 @@
       <input id="budget" type="range" min="0" max="0" step="1" value="0">
     </label>
     <label class="check"><input id="show-others" type="checkbox" checked> Shade the other budgets</label>
+    <p id="hail-legend" class="legend" hidden><span class="swatch gained"></span> Reached only with hail-and-ride
+      <span class="swatch without"></span> Edge of the area without it</p>
     <table id="stats">
-      <thead><tr><th>Budget</th><th>Area reached</th><th></th></tr></thead>
+      <thead><tr><th>Budget</th><th>Area reached</th><th id="stats-without" hidden>Without hail-and-ride</th>
+        <th></th></tr></thead>
       <tbody></tbody>
     </table>
     <p id="computed" class="muted"></p>
@@ -159,11 +172,13 @@
       <input name="gtfs" type="file" accept=".zip" multiple required></label>
     <div class="row">
       <label>Hail-and-ride points every (m) <input name="continuousStopSpacingMeters" type="number" min="20"
-        max="2000" step="10" placeholder="off"></label>
+        max="2000" step="10" placeholder="50"></label>
       <label>Default date <input name="defaultDate" type="date"></label>
     </div>
-    <p class="muted">Hail-and-ride points let riders board and alight between stops where the feed allows it
-      (continuous pick-up and drop-off); 100 m is a good start. Without a default date, the date with the most
+    <p class="muted">Hail-and-ride is used where a feed allows it (continuous_pickup or continuous_drop_off in
+      routes.txt or stop_times.txt); elsewhere vehicles stop only at stops. Riders can board and alight at points
+      this far apart along such routes: 50 m if left blank, and 100 m builds faster for a large city. It can be
+      switched off per feed when calculating, without building again. Without a default date, the date with the most
       services in the feeds is used.</p>
     <div id="add-progress" hidden>
       <div class="bar"><div class="fill"></div></div>

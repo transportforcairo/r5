@@ -140,6 +140,53 @@ public class EngineServiceTest {
     }
 
     @Test
+    void hailAndRideCanBeSwitchedOffPerRequestAndCompared () throws Exception {
+        assertEquals(1, city("columbus").get("hailAndRideRoutes").get("bus").asInt());
+        String body = """
+                {"city": "columbus", "lat": %f, "lon": %f, "fromTime": "07:50", "toTime": "08:10",
+                 "maxTripMinutes": 45, "fareCaps": [200], "samples": 5%s}
+                """;
+        HttpResponse<String> compared = post("/isochrone",
+                body.formatted(ORIGIN_LAT, ORIGIN_LON, ", \"compareWithoutHailAndRide\": true"));
+        assertEquals(200, compared.statusCode(), compared.body());
+        JsonNode result = JsonUtilities.objectMapper.readTree(compared.body());
+        JsonNode with = result.get("results").get(0).get("travelTimes").get(0);
+        JsonNode without = result.get("withoutHailAndRide").get("results").get(0).get("travelTimes").get(0);
+        assertEquals("[\"bus\"]", result.get("withoutHailAndRide").get("hailAndRideOff").toString());
+        int better = 0;
+        for (int i = 0; i < with.size(); i++) {
+            int w = with.get(i).asInt(), wo = without.get(i).asInt();
+            if (wo >= 0) assertTrue(w >= 0 && w <= wo, "hail-and-ride never makes a place slower or unreachable");
+            if (w >= 0 && (wo < 0 || w < wo)) better++;
+        }
+        assertTrue(better > 0, "hail-and-ride gets riders somewhere sooner");
+
+        // Switching it off in the request gives exactly the comparison's results.
+        HttpResponse<String> off = post("/isochrone",
+                body.formatted(ORIGIN_LAT, ORIGIN_LON, ", \"hailAndRideOff\": [\"bus\"]"));
+        assertEquals(200, off.statusCode(), off.body());
+        JsonNode offResult = JsonUtilities.objectMapper.readTree(off.body());
+        assertEquals(without, offResult.get("results").get(0).get("travelTimes").get(0));
+        assertTrue(offResult.get("provenance").get("hailAndRide").asText().contains("bus"));
+        assertEquals(400, post("/isochrone",
+                body.formatted(ORIGIN_LAT, ORIGIN_LON, ", \"hailAndRideOff\": [\"tram\"]")).statusCode());
+
+        // The route options then never begin or end a ride between stops.
+        HttpResponse<String> routes = post("/routes", """
+                {"city": "columbus", "fromLat": %f, "fromLon": %f, "toLat": %f, "toLon": -83.008, "fromTime": "07:54",
+                 "toTime": "07:57", "maxTripMinutes": 45, "samples": 5, "hailAndRideOff": ["bus"]}
+                """.formatted(ORIGIN_LAT, ORIGIN_LON, ORIGIN_LAT));
+        assertEquals(200, routes.statusCode(), routes.body());
+        for (JsonNode option : JsonUtilities.objectMapper.readTree(routes.body()).get("options")) {
+            for (JsonNode leg : option.get("legs")) {
+                if (!leg.get("type").asText().equals("ride")) continue;
+                assertTrue(!leg.get("alight").get("onStreet").asBoolean() && !leg.get("board").get("onStreet").asBoolean(),
+                        "a ride between stops only: " + leg);
+            }
+        }
+    }
+
+    @Test
     void routesExplainTheBusRideWithItsFare () throws Exception {
         // From the start of the street to a point on the continuous-stopping hop near stop C, where riders can get off,
         // just before the 08:00 bus leaves stop A.

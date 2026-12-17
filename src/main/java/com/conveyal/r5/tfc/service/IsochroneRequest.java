@@ -32,4 +32,11 @@ public class IsochroneRequest {
     /** Walking speed in metres per second. */
     public double walkSpeed = 1.3;
     public int maxWalkMinutes = 20;
+    /**
+     * IDs of feeds whose hail-and-ride (GTFS continuous pick-up and drop-off) is switched off: their vehicles stop only
+     * at stops. Empty uses hail-and-ride wherever the feeds allow it.
+     */
+    public List<String> hailAndRideOff = new ArrayList<>();
+    /** Also compute the results with hail-and-ride switched off for every feed, to show what it adds. */
+    public boolean compareWithoutHailAndRide;
 }

@@ -55,6 +55,25 @@ public class IsochroneComputer {
         if (!city.analysisEnvelope().contains(r.lon, r.lat)) {
             throw new IllegalArgumentException("The origin is outside the city's analysis area.");
         }
+        r.hailAndRideOff = checkHailAndRideOff(r.hailAndRideOff, city);
+    }
+
+    /** The feeds named, each a feed of the city, sorted and without repeats (so equal requests share a cache entry). */
+    static List<String> checkHailAndRideOff (List<String> feeds, CityNetwork city) {
+        if (feeds == null) return new ArrayList<>();
+        java.util.Set<String> known = city.feedIds();
+        java.util.TreeSet<String> off = new java.util.TreeSet<>();
+        for (String f : feeds) {
+            if (!known.contains(f)) throw new IllegalArgumentException("This network has no feed " + f + ".");
+            off.add(f);
+        }
+        return new ArrayList<>(off);
+    }
+
+    /** How hail-and-ride was used, for the provenance of results. */
+    static String hailAndRideNote (List<String> off) {
+        return off.isEmpty() ? "on wherever the feeds allow continuous pick-up and drop-off"
+                : "switched off for " + String.join(", ", off);
     }
 
     /** Seconds after midnight as HH:MM. */
@@ -75,6 +94,39 @@ public class IsochroneComputer {
     static Map<String, Object> compute (IsochroneRequest r, CityNetwork city) {
         TransportNetwork network = city.network();
         long start = System.nanoTime();
+        WebMercatorExtents extents = WebMercatorExtents.forWgsEnvelope(city.analysisEnvelope(), DEFAULT_ZOOM);
+        List<Map<String, Object>> results = results(r, network, extents, r.hailAndRideOff);
+        Map<String, Object> comparison = null;
+        if (r.compareWithoutHailAndRide) {
+            List<String> allOff = new ArrayList<>(city.hailAndRideFeeds());
+            comparison = new LinkedHashMap<>();
+            comparison.put("hailAndRideOff", allOff);
+            comparison.put("results", results(r, network, extents, allOff));
+        }
+        long ms = (System.nanoTime() - start) / 1_000_000;
+
+        Map<String, Object> response = new LinkedHashMap<>();
+        response.put("city", city.config.id);
+        response.put("request", r);
+        response.put("grid", grid(extents));
+        response.put("results", results);
+        if (comparison != null) response.put("withoutHailAndRide", comparison);
+        response.put("computeMillis", ms);
+        Map<String, Object> provenance = new LinkedHashMap<>();
+        provenance.put("r5Version", SoftwareVersion.instance.version);
+        provenance.put("r5Commit", SoftwareVersion.instance.commit);
+        provenance.put("networkKey", city.key());
+        provenance.put("fares", r.fareCaps.isEmpty() ? null : FARES);
+        provenance.put("router", r.fareCaps.isEmpty() ? "time-only (RAPTOR)" : "fare-aware (McRAPTOR)");
+        provenance.put("hailAndRide", hailAndRideNote(r.hailAndRideOff));
+        response.put("provenance", provenance);
+        return response;
+    }
+
+    /** One result per fare cap (or one without fares), with hail-and-ride switched off for the given feeds. */
+    private static List<Map<String, Object>> results (
+            IsochroneRequest r, TransportNetwork network, WebMercatorExtents extents, List<String> hailAndRideOff
+    ) {
         TravelTimeSurfaceTask task = new TravelTimeSurfaceTask();
         task.date = LocalDate.parse(r.date);
         task.fromTime = seconds(r.fromTime);
@@ -91,7 +143,7 @@ public class IsochroneComputer {
         task.maxTripDurationMinutes = r.maxTripMinutes;
         task.decayFunction = new StepDecayFunction();
         task.monteCarloDraws = r.samples;
-        WebMercatorExtents extents = WebMercatorExtents.forWgsEnvelope(city.analysisEnvelope(), DEFAULT_ZOOM);
+        task.continuousStoppingOffForFeeds = hailAndRideOff.isEmpty() ? null : java.util.Set.copyOf(hailAndRideOff);
         task.zoom = extents.zoom;
         task.west = extents.west;
         task.north = extents.north;
@@ -109,22 +161,7 @@ public class IsochroneComputer {
             OneOriginResult[] perCap = new TravelTimeComputer(task, network).computeTravelTimesForFareCaps(caps);
             for (int c = 0; c < caps.length; c++) results.add(resultEntry(caps[c], perCap[c]));
         }
-        long ms = (System.nanoTime() - start) / 1_000_000;
-
-        Map<String, Object> response = new LinkedHashMap<>();
-        response.put("city", city.config.id);
-        response.put("request", r);
-        response.put("grid", grid(extents));
-        response.put("results", results);
-        response.put("computeMillis", ms);
-        Map<String, Object> provenance = new LinkedHashMap<>();
-        provenance.put("r5Version", SoftwareVersion.instance.version);
-        provenance.put("r5Commit", SoftwareVersion.instance.commit);
-        provenance.put("networkKey", city.key());
-        provenance.put("fares", r.fareCaps.isEmpty() ? null : FARES);
-        provenance.put("router", r.fareCaps.isEmpty() ? "time-only (RAPTOR)" : "fare-aware (McRAPTOR)");
-        response.put("provenance", provenance);
-        return response;
+        return results;
     }
 
     /** How fares are found, as given in every result's provenance. */

@@ -39,6 +39,13 @@ map.on("load", () => {
     paint: { "fill-color": "#EE7D2F", "fill-opacity": 0.35 } });
   map.addLayer({ id: "selected-line", type: "line", source: "selected",
     paint: { "line-color": "#ED7D2D", "line-width": 2 } });
+  // With the comparison: the area reached only thanks to hail-and-ride, and the edge of the area reached without it.
+  map.addSource("gained", { type: "geojson", data: empty });
+  map.addSource("without", { type: "geojson", data: empty });
+  map.addLayer({ id: "gained-fill", type: "fill", source: "gained",
+    paint: { "fill-color": "#4671B7", "fill-opacity": 0.5 } });
+  map.addLayer({ id: "without-line", type: "line", source: "without",
+    paint: { "line-color": "#2D4EA2", "line-width": 1.5, "line-dasharray": [2, 1.5] } });
   // The route option being shown: walks dashed grey, rides in strong orange, boarding and alighting places as blue
   // stops.
   map.addSource("route", { type: "geojson", data: empty });
@@ -109,6 +116,7 @@ function selectCity (id) {
   $("edit-network").hidden = !city.added;
   const ready = city.status === "READY";
   $("fare-coverage").innerHTML = ready ? streetCoverage(city) + fareCoverage(city) : "";
+  listHailAndRideFeeds(city);
   const feeds = Object.keys(city.inputs || {}).join(", ");
   if (ready) {
     $("city-status").textContent = `${city.stops.toLocaleString("en-GB")} stops and hail-and-ride points`
@@ -145,7 +153,7 @@ function clearResult () {
   $("mode").hidden = true;
   if (map.getSource("selected")) {
     const empty = { type: "FeatureCollection", features: [] };
-    for (const id of ["selected", "budgets", "route"]) map.getSource(id).setData(empty);
+    for (const id of ["selected", "budgets", "route", "gained", "without"]) map.getSource(id).setData(empty);
     emphasiseRoute(false);
   }
 }
@@ -196,6 +204,14 @@ async function run () {
     fareCaps: caps,
   };
   if (caps.length) request.samples = +$("samples").value;
+  const hailFeeds = Object.keys(state.city.hailAndRideRoutes || {});
+  if (hailFeeds.length) {
+    request.hailAndRideOff = [...document.querySelectorAll("#hail-feeds input")]
+      .filter((box) => !box.checked).map((box) => box.value);
+    // Comparing is pointless when hail-and-ride is already off everywhere.
+    request.compareWithoutHailAndRide = $("hail-compare").checked
+      && request.hailAndRideOff.length < hailFeeds.length;
+  }
   state.running = true;
   updateRunButton();
   const stopProgress = startProgress(request);
@@ -208,7 +224,7 @@ async function run () {
     state.result = body;
     state.request = request;
     state.caps = body.results.map((r) => r.fareCap);
-    state.lastMillis = body.computeMillis;
+    state.lastSingleMillis = body.computeMillis / (body.withoutHailAndRide ? 2 : 1);
     showResult();
     $("mode").hidden = false;
     if (state.destination) explainRoutes();
@@ -223,7 +239,8 @@ async function run () {
 
 // The service does not report progress, so the bar follows the time the last request took (or a guess).
 function startProgress (request) {
-  const expected = state.lastMillis || (request.fareCaps.length ? 6000 * (request.samples / 5) : 7000);
+  const single = state.lastSingleMillis || (request.fareCaps.length ? 6000 * (request.samples / 5) : 7000);
+  const expected = single * (request.compareWithoutHailAndRide ? 2 : 1);
   const start = performance.now();
   $("progress").hidden = false;
   const tick = () => {
@@ -250,8 +267,14 @@ function showResult () {
   if (+budget.value > +budget.max) budget.value = budget.max;
   budget.disabled = state.caps.length < 2;
   $("about").innerHTML = aboutText(state.city, r.provenance);
+  const off = r.request.hailAndRideOff || [];
+  const hail = !Object.keys(state.city.hailAndRideRoutes || {}).length ? ""
+    : off.length ? ` Hail-and-ride switched off for ${off.join(", ")}.` : " Hail-and-ride on.";
   $("computed").textContent = `Calculated in ${(r.computeMillis / 1000).toFixed(1)} s from ${r.request.samples}`
-    + ` departure times between ${r.request.fromTime} and ${r.request.toTime} on ${r.request.date}.`;
+    + ` departure times between ${r.request.fromTime} and ${r.request.toTime} on ${r.request.date}.${hail}`
+    + (r.withoutHailAndRide ? " Compared with no hail-and-ride." : "");
+  $("hail-legend").hidden = !r.withoutHailAndRide;
+  $("stats-without").hidden = !r.withoutHailAndRide;
   redraw();
   if (fitNext) {
     // Zoom to everything reached within the longest trip on the highest budget.
@@ -290,14 +313,35 @@ function redraw () {
   const others = $("show-others").checked ? features.filter((_, i) => i !== selected) : [];
   map.getSource("budgets").setData({ type: "FeatureCollection", features: others });
 
+  const without = r.withoutHailAndRide?.results;
+  const empty = { type: "FeatureCollection", features: [] };
+  if (without) {
+    const w = without[selected].travelTimes[0];
+    map.getSource("gained").setData({ type: "FeatureCollection",
+      features: [gainedArea(r.results[selected].travelTimes[0], w, r.grid, cutoff)] });
+    map.getSource("without").setData({ type: "FeatureCollection",
+      features: [isochrone(w, r.grid, cutoff, state.caps[selected], selected)] });
+  } else {
+    map.getSource("gained").setData(empty);
+    map.getSource("without").setData(empty);
+  }
+
   const areas = r.results.map((res) => areaReached(res.travelTimes[0], r.grid, cutoff));
+  const areasWithout = without ? without.map((res) => areaReached(res.travelTimes[0], r.grid, cutoff)) : null;
   const largest = Math.max(...areas, 1);
   const tbody = $("stats").querySelector("tbody");
   tbody.innerHTML = "";
   areas.forEach((a, i) => {
     const tr = document.createElement("tr");
     if (i === selected) tr.className = "selected";
-    tr.innerHTML = `<td>${capLabel(state.caps[i])}</td><td>${a.toLocaleString("en-GB", { maximumFractionDigits: 0 })} km²</td>`
+    const km2 = (v) => `${v.toLocaleString("en-GB", { maximumFractionDigits: 0 })} km²`;
+    let withoutCell = "";
+    if (areasWithout) {
+      const b = areasWithout[i];
+      const gain = b > 0 ? `+${Math.round(100 * (a - b) / b)}%` : a > 0 ? "all" : "";
+      withoutCell = `<td>${km2(b)} <span class="gain">${gain}</span></td>`;
+    }
+    tr.innerHTML = `<td>${capLabel(state.caps[i])}</td><td>${km2(a)}</td>${withoutCell}`
       + `<td class="barcell"><div class="minibar" style="width:${(100 * a / largest).toFixed(1)}%"></div></td>`;
     tr.addEventListener("click", () => {
       $("budget").value = i;
@@ -318,6 +362,19 @@ function isochrone (minutes, grid, cutoff, fareCap, index) {
     ring.map(([x, y]) => [pixelToLon(grid.west + x, grid.zoom), pixelToLat(grid.north + y, grid.zoom)])));
   return { type: "Feature", geometry: { type: "MultiPolygon", coordinates },
     properties: { cutoffMinutes: cutoff, fareCap: fareCap ?? null, label: capLabel(fareCap), index } };
+}
+
+// Cells reached within the cutoff with hail-and-ride but not without it, as one GeoJSON feature.
+function gainedArea (withTimes, withoutTimes, grid, cutoff) {
+  const values = new Float64Array(withTimes.length);
+  for (let i = 0; i < values.length; i++) {
+    const a = withTimes[i], b = withoutTimes[i];
+    values[i] = a >= 0 && a <= cutoff && (b < 0 || b > cutoff) ? 1 : 0;
+  }
+  const [contour] = contours().size([grid.width, grid.height]).thresholds([0.5])(values);
+  const coordinates = contour.coordinates.map((polygon) => polygon.map((ring) =>
+    ring.map(([x, y]) => [pixelToLon(grid.west + x, grid.zoom), pixelToLat(grid.north + y, grid.zoom)])));
+  return { type: "Feature", geometry: { type: "MultiPolygon", coordinates }, properties: { gainedWithHailAndRide: true } };
 }
 
 function areaReached (minutes, grid, cutoff) {
@@ -341,10 +398,11 @@ function showCell (lngLat) {
   const x = Math.floor(lonToPixel(lngLat.lng, g.zoom) - g.west);
   const y = Math.floor(latToPixel(lngLat.lat, g.zoom) - g.north);
   if (x < 0 || y < 0 || x >= g.width || y >= g.height) { popup.remove(); return; }
-  const rows = r.results.map((res) => {
-    const t = res.travelTimes[0][y * g.width + x];
-    return `${capLabel(res.fareCap)}: ${t < 0 ? "not reached" : t + " min"}`;
-  });
+  const cell = y * g.width + x;
+  const time = (t) => t < 0 ? "not reached" : t + " min";
+  const without = r.withoutHailAndRide?.results;
+  const rows = r.results.map((res, i) => `${capLabel(res.fareCap)}: ${time(res.travelTimes[0][cell])}`
+    + (without ? ` (${time(without[i].travelTimes[0][cell])} without hail-and-ride)` : ""));
   popup.setLngLat(lngLat).setHTML(rows.join("<br>")).addTo(map);
 }
 
@@ -353,6 +411,11 @@ $("download").addEventListener("click", () => {
   if (!r) return;
   const cutoff = +$("cutoff").value;
   const features = r.results.map((res, i) => isochrone(res.travelTimes[0], r.grid, cutoff, res.fareCap, i));
+  (r.withoutHailAndRide?.results || []).forEach((res, i) => {
+    const f = isochrone(res.travelTimes[0], r.grid, cutoff, res.fareCap, i);
+    f.properties.withoutHailAndRide = true;
+    features.push(f);
+  });
   const collection = { type: "FeatureCollection", features,
     properties: { origin: state.origin, request: r.request, provenance: r.provenance } };
   const blob = new Blob([JSON.stringify(collection)], { type: "application/geo+json" });
@@ -380,7 +443,7 @@ async function explainRoutes () {
     city: r.request.city, fromLat: state.origin.lat, fromLon: state.origin.lon,
     toLat: state.destination.lat, toLon: state.destination.lon, date: r.request.date,
     fromTime: r.request.fromTime, toTime: r.request.toTime, maxTripMinutes: r.request.maxTripMinutes,
-    samples: Math.min(r.request.samples, 10),
+    samples: Math.min(r.request.samples, 10), hailAndRideOff: r.request.hailAndRideOff || [],
   };
   if (cap != null && cap < NO_LIMIT) request.maxFare = cap;
   const token = ++state.routesToken;
@@ -618,6 +681,25 @@ function streetCoverage (city) {
   return `<p class="warning">${city.unlinkedStops.toLocaleString("en-GB")} of ${city.stops.toLocaleString("en-GB")}`
     + " stops are not near any street in the street map, so no trip can start or end there. The map may not"
     + " cover the whole area: try a larger extract.</p>";
+}
+
+// A switch per feed whose GTFS allows hail-and-ride, kept as the user set it while the same feeds are shown.
+function listHailAndRideFeeds (city) {
+  const routes = city.hailAndRideRoutes || {};
+  const feeds = Object.keys(routes);
+  const key = city.id + ":" + feeds.join(",");
+  $("hail").hidden = !feeds.length;
+  if ($("hail-feeds").dataset.key === key) return;
+  $("hail-feeds").dataset.key = key;
+  $("hail-feeds").innerHTML = "";
+  for (const feed of feeds) {
+    const label = document.createElement("label");
+    label.className = "check";
+    const n = routes[feed];
+    label.innerHTML = `<input type="checkbox" checked> ${escapeHtml(feed)} (${n} route${n === 1 ? "" : "s"})`;
+    label.querySelector("input").value = feed;
+    $("hail-feeds").appendChild(label);
+  }
 }
 
 // Which feeds' routes have GTFS fares; rides on the others count as free, which users need to know.

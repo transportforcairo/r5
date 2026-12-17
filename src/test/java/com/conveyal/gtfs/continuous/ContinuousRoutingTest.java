@@ -30,6 +30,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -37,6 +38,9 @@ import java.util.zip.ZipOutputStream;
 import static com.conveyal.r5.analyst.WebMercatorExtents.DEFAULT_ZOOM;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 
 /// Routing with native continuous stopping (hop points) in the time-only router, on the small feed in
 /// src/test/resources/gtfs/continuous/basic: one route A-B-C-D along a straight street where trips T1 (08:00 from A)
@@ -65,6 +69,8 @@ public class ContinuousRoutingTest {
     private static TransportNetwork nativeNetwork;
     private static TransportNetwork virtualNetwork;
     private static TransportNetwork plainNetwork;
+    /// Feeds whose hail-and-ride the next searches ignore (ProfileRequest.continuousStoppingOffForFeeds).
+    private static Set<String> switchedOff;
 
     @BeforeAll
     static void buildNetworks () throws Exception {
@@ -116,6 +122,40 @@ public class ContinuousRoutingTest {
                 assertTrue(Math.abs(nativeTimes[d] - virtualTimes[d]) <= 1,
                       "Native " + nativeTimes[d] + " should match virtual stops " + virtualTimes[d] + " " + where);
             }
+        }
+    }
+
+    /// Switched off for a search, hail-and-ride is ignored: the network with hop points then gives exactly the travel
+    /// times of the plain copy without continuous stopping, with and without fares, and switching off another feed
+    /// changes nothing. So one network can answer with and without hail-and-ride.
+    @Test
+    void switchedOffPerSearchMatchesThePlainFeed () {
+        String feedId = nativeNetwork.transitLayer.feedChecksums.keySet().iterator().next();
+        double[][] destinations = corridorDestinations();
+        double[] originLons = {LON_A, (LON_B + LON_C) / 2, LON_B - 0.0005, LON_C - 0.002};
+        try {
+            for (double originLon : originLons) {
+                int[] plainTimes = minutes(plainNetwork, originLon, destinations);
+                switchedOff = Set.of("another-feed");
+                int[] stillOn = minutes(nativeNetwork, originLon, destinations);
+                switchedOff = Set.of(feedId);
+                int[] offTimes = minutes(nativeNetwork, originLon, destinations);
+                switchedOff = null;
+                int[] onTimes = minutes(nativeNetwork, originLon, destinations);
+                assertArrayEquals(plainTimes, offTimes, "switched off, from lon " + originLon);
+                assertArrayEquals(onTimes, stillOn, "another feed switched off, from lon " + originLon);
+            }
+            int fromTime = 7 * 3600 + 55 * 60;
+            double[][] midHop = {{(LON_B + LON_C) / 2, ROUTE_LAT + OFFSET_LAT}};
+            int plainFare = minutes(plainNetwork, LON_A, fromTime, fromTime + 60, 10,
+                  new RecordingFareCalculator(100), 1000, midHop)[0];
+            switchedOff = Set.of(feedId);
+            RecordingFareCalculator offFares = new RecordingFareCalculator(100);
+            int offFare = minutes(nativeNetwork, LON_A, fromTime, fromTime + 60, 10, offFares, 1000, midHop)[0];
+            assertEquals(plainFare, offFare, "the fare router, switched off");
+            assertFalse(offFares.alightedMidHop || offFares.boardedMidHop, "no ride may use a hop point");
+        } finally {
+            switchedOff = null;
         }
     }
 
@@ -296,6 +336,7 @@ public class ContinuousRoutingTest {
         task.cutoffsMinutes = new int[] {60};
         task.decayFunction = new StepDecayFunction();
         task.monteCarloDraws = monteCarloDraws;
+        task.continuousStoppingOffForFeeds = switchedOff;
         if (fareCalculator != null) {
             task.inRoutingFareCalculator = fareCalculator;
             task.maxFare = maxFare;

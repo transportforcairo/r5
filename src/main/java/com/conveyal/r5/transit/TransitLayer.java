@@ -59,6 +59,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.DoubleStream;
 import java.util.stream.IntStream;
@@ -648,6 +649,24 @@ public class TransitLayer implements Serializable, Cloneable {
         // Stops is a HashMap so size() is fast. If it ever becomes a MapDB BTree, we may want to do this differently.
         centerLat = latSum / stops.size();
         centerLon = lonSum / stops.size();
+    }
+
+    /// @return the patterns (by index) whose hop points are to be ignored because their feed is in feedIds: those of the
+    /// given feeds that have hop points. Empty if feedIds is null or empty. See ProfileRequest.continuousStoppingOffForFeeds.
+    public BitSet patternsWithContinuousStoppingOff (Set<String> feedIds) {
+        BitSet off = new BitSet();
+        if (feedIds == null || feedIds.isEmpty()) return off;
+        for (int p = 0; p < tripPatterns.size(); p++) {
+            TripPattern pattern = tripPatterns.get(p);
+            if (pattern.hopPointStops != null && feedIds.contains(feedIdOfRoute(pattern.routeId))) off.set(p);
+        }
+        return off;
+    }
+
+    /// @return the feed ID part of a feed-scoped route ID ("feed:route"), or "" if it has none.
+    public static String feedIdOfRoute (String scopedRouteId) {
+        int colon = scopedRouteId == null ? -1 : scopedRouteId.indexOf(':');
+        return colon < 0 ? "" : scopedRouteId.substring(0, colon);
     }
 
     /// Add a hop point (see ContinuousHopPoints) as a stop of this layer. It will be linked to the street network along

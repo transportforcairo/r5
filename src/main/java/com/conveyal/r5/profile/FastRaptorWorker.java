@@ -104,6 +104,9 @@ public class FastRaptorWorker {
     /** The routing parameters. */
     private final AnalysisWorkerTask request;
 
+    /// Patterns whose hop points this search ignores (see ProfileRequest.continuousStoppingOffForFeeds).
+    private final BitSet continuousStoppingOff;
+
     /** Generates and stores departure time offsets for every frequency-based set of trips. */
     private final FrequencyRandomOffsets offsets;
 
@@ -165,6 +168,7 @@ public class FastRaptorWorker {
         this.transit = transitLayer;
         this.request = request;
         this.accessStops = accessStops;
+        this.continuousStoppingOff = transitLayer.patternsWithContinuousStoppingOff(request.continuousStoppingOffForFeeds);
         this.servicesActive  = transit.getActiveServicesForDate(request.date);
 
         offsets = new FrequencyRandomOffsets(transitLayer);
@@ -599,7 +603,8 @@ public class FastRaptorWorker {
                 int stop = pattern.stops[stopInPattern];
                 // First alight and board at the hop points (continuous stopping) on the hop arriving at this stop, in
                 // order along the hop, at times interpolated between the hop's two stops.
-                int[] hopPoints = (stopInPattern > 0) ? pattern.hopPointsOnHop(stopInPattern - 1) : null;
+                int[] hopPoints = (stopInPattern > 0 && !continuousStoppingOff.get(patternIndex))
+                        ? pattern.hopPointsOnHop(stopInPattern - 1) : null;
                 if (hopPoints != null) {
                     int hop = stopInPattern - 1;
                     double[] fractions = pattern.hopPointFractions[hop];
@@ -740,7 +745,7 @@ public class FastRaptorWorker {
                         int stop = pattern.stops[stopPositionInPattern];
 
                         // First the hop points (continuous stopping) on the hop arriving at this stop, in order.
-                        int[] hopPoints = (stopPositionInPattern > 0)
+                        int[] hopPoints = (stopPositionInPattern > 0 && !continuousStoppingOff.get(patternIndex))
                                 ? pattern.hopPointsOnHop(stopPositionInPattern - 1)
                                 : null;
                         if (hopPoints != null) {

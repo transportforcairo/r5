@@ -60,6 +60,7 @@ public class RouteExplainer {
         if (r.samples < 1 || r.samples > 60) throw new IllegalArgumentException("samples must be between 1 and 60.");
         if (r.maxFare != null && r.maxFare < 0) throw new IllegalArgumentException("maxFare must not be negative.");
         if (r.maxOptions < 1 || r.maxOptions > 20) r.maxOptions = 6;
+        r.hailAndRideOff = IsochroneComputer.checkHailAndRideOff(r.hailAndRideOff, city);
     }
 
     static Map<String, Object> explain (RoutesRequest r, CityNetwork city) {
@@ -84,6 +85,7 @@ public class RouteExplainer {
         p.egressModes = EnumSet.of(LegMode.WALK);
         p.directModes = EnumSet.of(LegMode.WALK);
         p.maxFare = r.maxFare == null ? NO_LIMIT : r.maxFare;
+        p.continuousStoppingOffForFeeds = r.hailAndRideOff.isEmpty() ? null : java.util.Set.copyOf(r.hailAndRideOff);
         InRoutingFareCalculator calculator = IsochroneComputer.calculator();
         calculator.transitLayer = transit;
         p.inRoutingFareCalculator = calculator;
@@ -135,6 +137,7 @@ public class RouteExplainer {
         Map<String, Object> provenance = new LinkedHashMap<>();
         provenance.put("r5Commit", SoftwareVersion.instance.commit);
         provenance.put("networkKey", city.key());
+        provenance.put("hailAndRide", IsochroneComputer.hailAndRideNote(r.hailAndRideOff));
         provenance.put("fares", IsochroneComputer.FARES);
         response.put("provenance", provenance);
         return response;

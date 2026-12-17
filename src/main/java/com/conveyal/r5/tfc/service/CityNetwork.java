@@ -5,7 +5,9 @@ import com.conveyal.r5.SoftwareVersion;
 import com.conveyal.r5.analyst.fare.GtfsFareRulesCalculator;
 import com.conveyal.r5.kryo.KryoNetworkSerializer;
 import com.conveyal.r5.tfc.service.ServiceConfig.CityConfig;
+import com.conveyal.r5.transit.TransitLayer;
 import com.conveyal.r5.transit.TransportNetwork;
+import com.conveyal.r5.transit.TripPattern;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.Envelope;
 import org.slf4j.Logger;
@@ -56,6 +58,8 @@ public class CityNetwork {
     private volatile String builtByCommit;
     private volatile String suggestedDate;
     private volatile List<GtfsFareRulesCalculator.FeedFares> feedFares;
+    /** The number of routes of each feed (by feed ID) where hail-and-ride is allowed; feeds without any are left out. */
+    private volatile Map<String, Integer> hailAndRideRoutes = Map.of();
     /** Stops not linked to any street, a sign that the street map does not cover the whole area. */
     private volatile int unlinkedStops;
     /** A new version of this network being built after an edit; this one is used until it is ready. */
@@ -117,6 +121,7 @@ public class CityNetwork {
             analysisEnvelope = analysisEnvelope(loaded);
             if (config.defaultDate == null) suggestedDate = busiestDate(loaded);
             feedFares = GtfsFareRulesCalculator.faresByFeed(loaded.transitLayer);
+            hailAndRideRoutes = hailAndRideRoutesByFeed(loaded.transitLayer);
             int unlinked = 0;
             for (int s = 0; s < loaded.transitLayer.getStopCount(); s++) {
                 if (loaded.transitLayer.streetVertexForStop.get(s) < 0) unlinked++;
@@ -237,6 +242,31 @@ public class CityNetwork {
     /** The configured default date or, failing that, the busiest date in the feeds (once the network is ready). */
     public String defaultDate () { return config.defaultDate != null ? config.defaultDate : suggestedDate; }
 
+    /** The IDs of the network's feeds (empty until it is ready). */
+    public java.util.Set<String> feedIds () {
+        java.util.Set<String> ids = new java.util.TreeSet<>();
+        List<GtfsFareRulesCalculator.FeedFares> fares = feedFares;
+        if (fares != null) for (GtfsFareRulesCalculator.FeedFares f : fares) ids.add(f.feedId);
+        return ids;
+    }
+
+    /** The IDs of the feeds with hail-and-ride on some route, which can be switched off per request. */
+    public java.util.Set<String> hailAndRideFeeds () {
+        return new java.util.TreeSet<>(hailAndRideRoutes.keySet());
+    }
+
+    private static Map<String, Integer> hailAndRideRoutesByFeed (TransitLayer transitLayer) {
+        Map<String, java.util.Set<Integer>> routes = new java.util.TreeMap<>();
+        for (TripPattern pattern : transitLayer.tripPatterns) {
+            if (pattern.hopPointStops == null) continue;
+            routes.computeIfAbsent(TransitLayer.feedIdOfRoute(pattern.routeId), k -> new java.util.HashSet<>())
+                    .add(pattern.routeIndex);
+        }
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        routes.forEach((feed, r) -> counts.put(feed, r.size()));
+        return counts;
+    }
+
     /** A summary for /health and /cities. */
     public Map<String, Object> describe () {
         Map<String, Object> d = new LinkedHashMap<>();
@@ -266,6 +296,7 @@ public class CityNetwork {
             d.put("currencies", currencies);
         }
         d.put("fareUnitsPerCurrencyUnit", 100);
+        d.put("hailAndRideRoutes", hailAndRideRoutes);
         TransportNetwork n = network;
         if (n != null) {
             d.put("stops", n.transitLayer.getStopCount());

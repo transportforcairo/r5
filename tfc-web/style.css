@@ -46,6 +46,11 @@ table { width: 100%; border-collapse: collapse; font-size: 13px; margin: 6px 0 1
 th { text-align: left; font-weight: normal; color: #7F8080; border-bottom: 1px solid var(--grey); padding: 3px 0; }
 td { padding: 4px 0; }
 td.barcell { width: 40%; }
+.legend { font-size: 13px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.swatch { display: inline-block; width: 14px; height: 10px; }
+.swatch.gained { background: #4671B7; opacity: 0.6; }
+.swatch.without { border-top: 2px dashed #2D4EA2; height: 0; margin-left: 8px; }
+#stats td.gain { color: #2D4EA2; }
 td .minibar { height: 8px; background: var(--orange-light); }
 tr.selected td { font-weight: bold; }
 tr.selected td .minibar { background: var(--orange); }

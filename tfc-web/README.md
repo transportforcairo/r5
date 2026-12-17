@@ -40,8 +40,10 @@ Create a JSON file anywhere, for example `D:\tfc-tool\service.json`. Paths in it
 ```
 
 - `cities` may be empty (`[]`): then every network is added from the page.
-- `network.continuousStopSpacingMeters` turns on hail-and-ride points every so many metres along routes whose GTFS
-  allows continuous pick-up or drop-off. Leave `network` out to turn them off.
+- `network.continuousStopSpacingMeters` sets how far apart (in metres) riders can board and alight along routes whose
+  GTFS allows continuous pick-up or drop-off (hail-and-ride); 50 m if left out. Routes without those fields stop only
+  at their stops. Hail-and-ride can be switched off per feed for each calculation (`hailAndRideOff`), and compared
+  with no hail-and-ride (`compareWithoutHailAndRide`), without building the network again.
 - `defaultDate` is optional. Without it, the date with the most services in the feeds is used.
 - `cacheDirectory` keeps built networks and networks added from the page. Delete a network's `.dat` file there to
   force a rebuild.
