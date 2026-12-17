@@ -490,7 +490,15 @@ public class TransitLayer implements Serializable, Cloneable {
                     "No agency in graph had valid timezone; API request times will be interpreted as GMT.");
             }
         }
-        this.fares = new HashMap<>(gtfs.fares);
+        // Keep the fares of every feed loaded, not only the last one. Fare IDs are not scoped by feed, so a fare ID
+        // used by more than one feed keeps the definition from the feed loaded last.
+        if (this.fares == null) this.fares = new HashMap<>();
+        for (String fareId : gtfs.fares.keySet()) {
+            if (this.fares.containsKey(fareId)) {
+                LOG.warn("Fare ID {} appears in more than one feed; keeping its definition from feed {}.", fareId, gtfs.feedId);
+            }
+        }
+        this.fares.putAll(gtfs.fares);
         transferLoader.loadTransfersTxt(gtfs, indexForUnscopedStopId);
 
         if (gtfs.hasFlex()) {
