@@ -4,6 +4,10 @@ import com.conveyal.gtfs.GTFSFeed;
 import com.conveyal.gtfs.model.Shape;
 import com.conveyal.gtfs.model.Stop;
 import com.conveyal.gtfs.model.Trip;
+import gnu.trove.list.TIntList;
+import gnu.trove.list.array.TIntArrayList;
+import gnu.trove.set.TIntSet;
+import gnu.trove.set.hash.TIntHashSet;
 import org.locationtech.jts.geom.Coordinate;
 import org.locationtech.jts.geom.GeometryFactory;
 import org.locationtech.jts.geom.LineString;
@@ -11,7 +15,9 @@ import org.locationtech.jts.linearref.LengthIndexedLine;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.HashMap;
 import java.util.Map;
+import java.util.Objects;
 
 /// Builds the hop points of trip patterns with continuous stopping (GTFS continuous_pickup and continuous_drop_off).
 ///
@@ -25,6 +31,12 @@ import java.util.Map;
 ///
 /// Hop points are made from the feed's own continuous stopping fields at network build time. Patterns without
 /// continuous stopping get none, so feeds without continuous stopping build exactly as before.
+///
+/// Where many patterns share a street, as informal routes often do, separate hop points for each pattern would add
+/// hundreds of thousands of stops in a large city, each with its own street search and walking tables. So where a hop
+/// point would fall within a merge distance of an existing stop or hop point of the same feed and fare zone, the
+/// existing one is used instead, provided the pattern does not already use it. A rider then boards or alights at most
+/// half the spacing plus the merge distance from the exact place.
 public class ContinuousHopPoints {
 
     private static final Logger LOG = LoggerFactory.getLogger(ContinuousHopPoints.class);
@@ -49,10 +61,13 @@ public class ContinuousHopPoints {
     /// @param exemplarTripForPattern a trip of each pattern, whose shape is used for the pattern's hop points
     /// @return the number of hop points added
     static int addHopPoints (
-          TransitLayer transitLayer, GTFSFeed gtfs, Map<TripPattern, String> exemplarTripForPattern, double spacingMeters
+          TransitLayer transitLayer, GTFSFeed gtfs, Map<TripPattern, String> exemplarTripForPattern,
+          double spacingMeters, double mergeMeters
     ) {
         int nHopPoints = 0;
         int nPatterns = 0;
+        StopGrid grid = mergeMeters > 0 ? new StopGrid(transitLayer, gtfs.feedId, mergeMeters) : null;
+        int stopsBefore = transitLayer.getStopCount();
         for (Map.Entry<TripPattern, String> entry : exemplarTripForPattern.entrySet()) {
             TripPattern pattern = entry.getKey();
             if (!pattern.hasContinuousStopping()) continue;
@@ -62,14 +77,16 @@ public class ContinuousHopPoints {
                 Shape gtfsShape = gtfs.getShape(trip.shape_id);
                 if (gtfsShape != null) shape = gtfsShape.geometry;
             }
-            nHopPoints += addHopPoints(transitLayer, gtfs.feedId, pattern, shape, spacingMeters);
+            nHopPoints += addHopPoints(transitLayer, gtfs.feedId, pattern, shape, spacingMeters, grid);
             nPatterns++;
         }
+        int nAdded = transitLayer.getStopCount() - stopsBefore;
         if (nPatterns > 0) {
-            LOG.info("Added {} hop points on {} patterns with continuous stopping in feed {}.",
-                  nHopPoints, nPatterns, gtfs.feedId);
+            LOG.info("Placed {} hop points on {} patterns with continuous stopping in feed {}: {} new stops, {} merged "
+                  + "with an existing stop within {} m.", nHopPoints, nPatterns, gtfs.feedId, nAdded,
+                  nHopPoints - nAdded, mergeMeters);
         }
-        return nHopPoints;
+        return nAdded;
     }
 
     /// Add hop points for the continuous hops of one pattern.
@@ -77,7 +94,18 @@ public class ContinuousHopPoints {
     static int addHopPoints (
           TransitLayer transitLayer, String feedId, TripPattern pattern, LineString shape, double spacingMeters
     ) {
+        return addHopPoints(transitLayer, feedId, pattern, shape, spacingMeters, null);
+    }
+
+    /// As above, reusing existing stops found in the given grid (null for no merging), and adding new hop points to it.
+    /// @return the number of hop points placed on the pattern, whether new or reused
+    static int addHopPoints (
+          TransitLayer transitLayer, String feedId, TripPattern pattern, LineString shape, double spacingMeters,
+          StopGrid grid
+    ) {
         int nHops = pattern.stops.length - 1;
+        // Stops the pattern already uses: a hop point may not be one of them, as a pattern visits each place once.
+        TIntSet usedByPattern = new TIntHashSet(pattern.stops);
         int[][] hopPointStops = new int[nHops][];
         double[][] hopPointFractions = new double[nHops][];
         int nAdded = 0;
@@ -98,7 +126,13 @@ public class ContinuousHopPoints {
                 String name = String.format("Between %s and %s", from.stop_name, to.stop_name);
                 // Zone-based fare calculators see a hop point as being in the fare zone of the nearer of its stops.
                 String fareZone = transitLayer.fareZoneForStop.get(pattern.stops[fraction < 0.5 ? hop : hop + 1]);
-                stops[k] = transitLayer.addHopPointStop(feedId, id, name, lonLat.y, lonLat.x, fareZone);
+                int stop = (grid == null) ? -1 : grid.nearest(lonLat.y, lonLat.x, fareZone, usedByPattern);
+                if (stop < 0) {
+                    stop = transitLayer.addHopPointStop(feedId, id, name, lonLat.y, lonLat.x, fareZone);
+                    if (grid != null) grid.add(stop);
+                }
+                usedByPattern.add(stop);
+                stops[k] = stop;
                 fractions[k] = fraction;
             }
             hopPointStops[hop] = stops;
@@ -110,6 +144,80 @@ public class ContinuousHopPoints {
             pattern.hopPointFractions = hopPointFractions;
         }
         return nAdded;
+    }
+
+    /// The stops of one feed in square cells as wide as the merge distance, to find a stop that a hop point may reuse.
+    static class StopGrid {
+
+        private final TransitLayer transitLayer;
+        private final double mergeMeters;
+        private final double metersPerDegreeLongitude;
+        private final Map<Long, TIntList> stopsInCell = new HashMap<>();
+
+        StopGrid (TransitLayer transitLayer, String feedId, double mergeMeters) {
+            this.transitLayer = transitLayer;
+            this.mergeMeters = mergeMeters;
+            double latSum = 0;
+            int n = 0;
+            String prefix = feedId + ":";
+            TIntList feedStops = new TIntArrayList();
+            for (int s = 0; s < transitLayer.getStopCount(); s++) {
+                if (!transitLayer.stopIdForIndex.get(s).startsWith(prefix)) continue;
+                feedStops.add(s);
+                latSum += transitLayer.stopForIndex.get(s).stop_lat;
+                n++;
+            }
+            double centerLat = n == 0 ? 0 : latSum / n;
+            metersPerDegreeLongitude = METERS_PER_DEGREE_LATITUDE * Math.cos(Math.toRadians(centerLat));
+            feedStops.forEach(s -> {
+                add(s);
+                return true;
+            });
+        }
+
+        void add (int stop) {
+            Stop s = transitLayer.stopForIndex.get(stop);
+            stopsInCell.computeIfAbsent(cell(cellX(s.stop_lon), cellY(s.stop_lat)), c -> new TIntArrayList()).add(stop);
+        }
+
+        /// @return the nearest stop within the merge distance in the given fare zone and not excluded, or -1 if none
+        int nearest (double lat, double lon, String fareZone, TIntSet excluded) {
+            long cx = cellX(lon);
+            long cy = cellY(lat);
+            int best = -1;
+            double bestDistance = mergeMeters;
+            for (long dx = -1; dx <= 1; dx++) {
+                for (long dy = -1; dy <= 1; dy++) {
+                    TIntList candidates = stopsInCell.get(cell(cx + dx, cy + dy));
+                    if (candidates == null) continue;
+                    for (int i = 0; i < candidates.size(); i++) {
+                        int stop = candidates.get(i);
+                        if (excluded.contains(stop)) continue;
+                        if (!Objects.equals(fareZone, transitLayer.fareZoneForStop.get(stop))) continue;
+                        Stop s = transitLayer.stopForIndex.get(stop);
+                        double distance = Math.hypot((s.stop_lon - lon) * metersPerDegreeLongitude,
+                              (s.stop_lat - lat) * METERS_PER_DEGREE_LATITUDE);
+                        if (distance <= bestDistance) {
+                            bestDistance = distance;
+                            best = stop;
+                        }
+                    }
+                }
+            }
+            return best;
+        }
+
+        private long cellX (double lon) {
+            return (long) Math.floor(lon * metersPerDegreeLongitude / mergeMeters);
+        }
+
+        private long cellY (double lat) {
+            return (long) Math.floor(lat * METERS_PER_DEGREE_LATITUDE / mergeMeters);
+        }
+
+        private static long cell (long x, long y) {
+            return (x << 32) ^ (y & 0xFFFFFFFFL);
+        }
     }
 
     /// The line followed by a vehicle on one hop, in a local metric projection, with its length.

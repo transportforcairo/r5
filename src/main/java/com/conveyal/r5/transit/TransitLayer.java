@@ -190,6 +190,10 @@ public class TransitLayer implements Serializable, Cloneable {
     /// Greatest distance between hop points on hops with continuous stopping. See ContinuousHopPoints.
     public double continuousStopSpacingMeters = ContinuousHopPoints.DEFAULT_SPACING_METERS;
 
+    /// Hop points within this distance of an existing stop of the same feed and fare zone reuse it. Negative means half
+    /// the spacing. See ContinuousHopPoints.
+    public double continuousStopMergeMeters = -1;
+
     /** Map from feed ID to feed CRC32 to ensure that we can't apply scenarios to the wrong feeds */
     public Map<String, Long> feedChecksums = new HashMap<>();
 
@@ -217,6 +221,9 @@ public class TransitLayer implements Serializable, Cloneable {
             saveShapes = config.saveShapes;
             if (config.continuousStopSpacingMeters != null) {
                 continuousStopSpacingMeters = config.continuousStopSpacingMeters;
+            }
+            if (config.continuousStopMergeMeters != null) {
+                continuousStopMergeMeters = config.continuousStopMergeMeters;
             }
         }
     }
@@ -436,7 +443,8 @@ public class TransitLayer implements Serializable, Cloneable {
         LOG.info("{} zero-duration hops found.", nZeroDurationHops);
 
         // Patterns with continuous stopping get hop points, which are added to the stops of this layer.
-        ContinuousHopPoints.addHopPoints(this, gtfs, exemplarTripForPattern, continuousStopSpacingMeters);
+        double mergeMeters = continuousStopMergeMeters < 0 ? continuousStopSpacingMeters / 2 : continuousStopMergeMeters;
+        ContinuousHopPoints.addHopPoints(this, gtfs, exemplarTripForPattern, continuousStopSpacingMeters, mergeMeters);
 
         LOG.info("Chaining trips together according to blocks to model interlining...");
         // Chain together trips served by the same vehicle that allow transfers by simply staying on board.

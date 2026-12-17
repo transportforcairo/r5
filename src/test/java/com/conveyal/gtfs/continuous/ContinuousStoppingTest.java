@@ -5,6 +5,8 @@ import com.conveyal.gtfs.model.Entity;
 import com.conveyal.gtfs.TripPatternKey;
 import com.conveyal.gtfs.model.Route;
 import com.conveyal.gtfs.model.StopTime;
+import com.conveyal.osmlib.OSM;
+import com.conveyal.r5.analyst.cluster.TransportNetworkConfig;
 import com.conveyal.r5.transit.ContinuousHopPoints;
 import com.conveyal.r5.transit.TransportNetwork;
 import com.conveyal.r5.transit.TripPattern;
@@ -23,6 +25,7 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Comparator;
@@ -32,6 +35,7 @@ import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 import java.util.stream.Stream;
 
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotEquals;
@@ -152,6 +156,41 @@ public class ContinuousStoppingTest {
         TripPattern ordinary = patternForTrip(network, "T3");
         assertNull(ordinary.hopPointStops);
         assertEquals(4 + hopPoints.length, network.transitLayer.getStopCount(), "Only hop points are added as stops");
+    }
+
+    /// A second continuous route along the same street shares the first route's hop points instead of adding its own,
+    /// unless merging is turned off.
+    @Test
+    void patternsOnTheSameStreetShareHopPoints () throws Exception {
+        Path twoRoutesDir = tempDir.resolve("two-routes");
+        Files.createDirectories(twoRoutesDir);
+        for (File file : resourceDir(BASIC_FEED).listFiles()) {
+            if (file.getName().endsWith(".txt")) Files.copy(file.toPath(), twoRoutesDir.resolve(file.getName()));
+        }
+        Files.writeString(twoRoutesDir.resolve("routes.txt"), "A,R2,2,3,,\n", StandardOpenOption.APPEND);
+        Files.writeString(twoRoutesDir.resolve("trips.txt"), "R2,S,T4,0,SH\n", StandardOpenOption.APPEND);
+        Files.writeString(twoRoutesDir.resolve("stop_times.txt"), String.join("\n",
+              "T4,08:10:00,08:10:00,A,1,,", "T4,08:12:00,08:12:00,B,2,0,0", "T4,08:16:00,08:16:00,C,3,,",
+              "T4,08:18:00,08:18:00,D,4,,") + "\n", StandardOpenOption.APPEND);
+        Path zip = zipDirectory(twoRoutesDir.toFile(), "two-routes.zip");
+
+        TransportNetwork merged = buildNetwork(zip);
+        TripPattern first = patternForTrip(merged, "T1");
+        TripPattern second = patternForTrip(merged, "T4");
+        assertNotEquals(first, second);
+        assertArrayEquals(first.hopPointsOnHop(1), second.hopPointsOnHop(1), "Both routes should use the same stops");
+        int nHopPoints = first.hopPointsOnHop(1).length;
+        assertEquals(4 + nHopPoints, merged.transitLayer.getStopCount());
+        int secondIndex = merged.transitLayer.tripPatterns.indexOf(second);
+        for (int hopPoint : second.hopPointsOnHop(1)) {
+            assertTrue(merged.transitLayer.patternsForStop.get(hopPoint).contains(secondIndex),
+                  "Riders should be able to board the second route at shared hop points");
+        }
+
+        TransportNetworkConfig config = new TransportNetworkConfig();
+        config.continuousStopMergeMeters = 0.0;
+        TransportNetwork separate = buildNetwork(zip, config);
+        assertEquals(4 + 2 * nHopPoints, separate.transitLayer.getStopCount(), "Without merging each route has its own");
     }
 
     /// A feed without continuous stopping gets no hop points: the network has exactly the feed's stops.
@@ -309,6 +348,10 @@ public class ContinuousStoppingTest {
     }
 
     private TransportNetwork buildNetwork (Path gtfsZip) throws IOException {
+        return buildNetwork(gtfsZip, null);
+    }
+
+    private TransportNetwork buildNetwork (Path gtfsZip, TransportNetworkConfig config) throws IOException {
         Path pbf = tempDir.resolve("columbus.osm.pbf");
         if (!Files.exists(pbf)) {
             try (InputStream is = ContinuousStoppingTest.class.getResourceAsStream(COLUMBUS_OSM_RESOURCE)) {
@@ -316,7 +359,10 @@ public class ContinuousStoppingTest {
                 Files.copy(is, pbf);
             }
         }
-        return TransportNetwork.fromFiles(pbf.toString(), List.of(gtfsZip.toString()));
+        if (config == null) return TransportNetwork.fromFiles(pbf.toString(), List.of(gtfsZip.toString()));
+        OSM osm = OSM.openOrCreateFile(new File(pbf + ".mapdb"), pbf.toString());
+        return TransportNetwork.build(config, osm,
+              Stream.of(GTFSFeed.readOnlyTempFileFromGtfs(gtfsZip.toString())), true);
     }
 
     /// Zip the loose files of a fixture folder, as GTFSFeed and TransportNetwork read zipped feeds.

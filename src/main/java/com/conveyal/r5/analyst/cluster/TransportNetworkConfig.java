@@ -74,6 +74,14 @@ public class TransportNetworkConfig {
     public Double continuousStopSpacingMeters;
 
     /**
+     * Where a hop point would fall within this many meters of an existing stop or hop point of the same feed and fare
+     * zone (not already on the same pattern), the existing one is used instead of adding another. Patterns sharing a
+     * street then share hop points, which greatly reduces their number. A rider then boards or alights at most
+     * spacing / 2 + this distance from the exact place. Zero turns merging off. Null means half the spacing.
+     */
+    public Double continuousStopMergeMeters;
+
+    /**
      * Whether to remove disconnected fragments ("islands") of the street network after loading OSM data. Islands
      * smaller than a fixed threshold (StreetLayer.MIN_SUBGRAPH_SIZE vertices, evaluated separately per street mode)
      * are stripped of their traversal permissions. The default is true, which is recommended for real-world data.
