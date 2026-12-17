@@ -28,7 +28,8 @@ import java.util.function.ToIntFunction;
         @JsonSubTypes.Type(name = "chicago", value = ChicagoInRoutingFareCalculator.class),
         @JsonSubTypes.Type(name = "simple", value = SimpleInRoutingFareCalculator.class),
         @JsonSubTypes.Type(name = "bogota-mixed", value = BogotaMixedInRoutingFareCalculator.class),
-        @JsonSubTypes.Type(name = "nyc", value = NYCInRoutingFareCalculator.class)
+        @JsonSubTypes.Type(name = "nyc", value = NYCInRoutingFareCalculator.class),
+        @JsonSubTypes.Type(name = "gtfs", value = GtfsFareRulesCalculator.class)
 })
 public abstract class InRoutingFareCalculator implements Serializable {
     public static final long serialVersionUID = 0L;
