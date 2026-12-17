@@ -22,6 +22,18 @@ h1 { font-size: 19px; color: var(--blue); }
 h2 { font-size: 14px; margin-bottom: 6px; text-transform: none; color: var(--text); }
 .subtitle { margin: 2px 0 0; font-size: 13px; }
 section { margin-top: 16px; }
+details.group { margin-top: 14px; border-top: 1px solid var(--grey); padding-top: 8px; }
+details.group > summary { display: flex; align-items: baseline; gap: 8px; cursor: pointer; list-style: none;
+  margin-bottom: 6px; }
+details.group > summary::-webkit-details-marker { display: none; }
+details.group > summary::before { content: "▸"; font-size: 11px; color: var(--text); width: 10px; }
+details.group[open] > summary::before { content: "▾"; }
+details.group > summary h2 { margin: 0; }
+.summary-value { font-size: 12px; color: #7F8080; margin-left: auto; text-align: right; }
+details.group[open] .summary-value { display: none; }
+/* The calculate button, its progress and errors stay in view at the bottom of the panel while scrolling. */
+#run-bar { position: sticky; bottom: -16px; z-index: 2; background: var(--off-white); margin: 14px -18px 0;
+  padding: 10px 18px 16px; border-top: 1px solid var(--grey); }
 label { display: block; font-size: 13px; margin-bottom: 8px; }
 .row { display: flex; gap: 10px; }
 .row label { flex: 1; }

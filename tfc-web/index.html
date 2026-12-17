@@ -33,8 +33,8 @@
     </div>
   </section>
 
-  <section>
-    <h2>Trip</h2>
+  <details class="group" open>
+    <summary><h2>Trip</h2><span id="trip-summary" class="summary-value"></span></summary>
     <div class="row">
       <label>Date <input id="date" type="date"></label>
     </div>
@@ -54,29 +54,25 @@
         <option value="20">20 (report)</option>
       </select></label>
     </div>
-  </section>
+  </details>
 
-  <section>
-    <h2>Fare budgets</h2>
+  <details class="group" open>
+    <summary><h2>Fare budgets</h2><span id="fare-summary" class="summary-value"></span></summary>
     <label>Budgets in <span class="currency">the fares' currency</span>, separated by commas
       <input id="budgets" type="text" value="">
     </label>
     <label class="check"><input id="no-limit" type="checkbox"> Also show trips with no fare limit</label>
-    <p class="muted">No fare limit roughly doubles the calculation time, as no journey can be ruled out on price.
-      Leave the budgets empty to ignore fares altogether (time-only routing).</p>
-  </section>
+  </details>
 
-  <section id="hail" hidden>
-    <h2>Hail-and-ride</h2>
-    <p class="muted">Where a feed allows it (continuous pick-up and drop-off), riders board and alight anywhere along
-      the route, not only at stops. Untick a feed to see its routes as stops only.</p>
+  <details id="hail" class="group" hidden>
+    <summary><h2>Hail-and-ride</h2><span id="hail-summary" class="summary-value"></span></summary>
+    <p class="muted">Boarding and alighting anywhere along routes that allow it. Untick a feed for stops only.</p>
     <div id="hail-feeds"></div>
-    <label class="check"><input id="hail-compare" type="checkbox"> Compare with no hail-and-ride at all</label>
-    <p class="muted">The comparison shows the area reached only thanks to hail-and-ride. It roughly doubles the
-      calculation time.</p>
-  </section>
+    <label class="check"><input id="hail-compare" type="checkbox"> Compare with no hail-and-ride (takes about twice
+      as long)</label>
+  </details>
 
-  <section>
+  <section id="run-bar">
     <button id="run" disabled>Click the map to choose a starting point</button>
     <div id="progress" hidden>
       <div class="bar"><div class="fill"></div></div>

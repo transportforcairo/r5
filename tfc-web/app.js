@@ -117,6 +117,7 @@ function selectCity (id) {
   const ready = city.status === "READY";
   $("fare-coverage").innerHTML = ready ? streetCoverage(city) + fareCoverage(city) : "";
   listHailAndRideFeeds(city);
+  updateSummaries();
   const feeds = Object.keys(city.inputs || {}).join(", ");
   if (ready) {
     $("city-status").textContent = `${city.stops.toLocaleString("en-GB")} stops and hail-and-ride points`
@@ -160,10 +161,6 @@ function clearResult () {
 
 function aboutText (city, provenance) {
   const lines = [];
-  lines.push(`Network ${city.networkKey}, built by R5 ${short(city.networkBuiltByCommit)}.`);
-  if (provenance) {
-    lines.push(`Last result: ${provenance.router}, R5 ${short(provenance.r5Commit)}.`);
-  }
   lines.push("Basemap © OpenStreetMap contributors © CARTO. Routing: R5 by Conveyal, extended by TfC.");
   return lines.map((l) => `<p>${l}</p>`).join("");
 }
@@ -683,6 +680,21 @@ function streetCoverage (city) {
     + " cover the whole area: try a larger extract.</p>";
 }
 
+// One-line summaries shown beside the headings of collapsed settings.
+function updateSummaries () {
+  const max = $("max-trip").value;
+  $("trip-summary").textContent = `${$("date").value || "no date"}, ${$("from").value}–${$("to").value}, ≤ ${max} min`;
+  const budgets = $("budgets").value.trim();
+  $("fare-summary").textContent = budgets
+    ? `${state.city?.currency || ""} ${budgets}${$("no-limit").checked ? ", no limit" : ""}`.trim() : "time only";
+  const boxes = [...document.querySelectorAll("#hail-feeds input")];
+  const off = boxes.filter((b) => !b.checked).map((b) => b.value);
+  $("hail-summary").textContent = (off.length === boxes.length ? "off" : off.length ? `off for ${off.join(", ")}` : "on")
+    + ($("hail-compare").checked ? ", compared" : "");
+}
+$("panel").addEventListener("input", updateSummaries);
+$("panel").addEventListener("change", updateSummaries);
+
 // A switch per feed whose GTFS allows hail-and-ride, kept as the user set it while the same feeds are shown.
 function listHailAndRideFeeds (city) {
   const routes = city.hailAndRideRoutes || {};
@@ -727,7 +739,6 @@ function money (minorUnits) {
   const number = Number.isInteger(value) ? value : value.toFixed(2);
   return currency ? `${currency} ${number}` : `${number}`;
 }
-function short (commit) { return commit ? commit.slice(0, 8) : "unknown"; }
 function escapeHtml (s) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }
 function showError (message) { $("error").textContent = message; $("error").hidden = false; }
 function hideError () { $("error").hidden = true; }
