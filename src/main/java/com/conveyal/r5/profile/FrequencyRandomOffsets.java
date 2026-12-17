@@ -46,6 +46,11 @@ public class FrequencyRandomOffsets {
     /** The mersenne twister is a higher quality random number generator than the one included with Java */
     private MersenneTwister mt = new MersenneTwister();
 
+    /** Seed the random number generator, so that the offsets generated next can be repeated. */
+    public void setSeed (long seed) {
+        mt.setSeed(seed);
+    }
+
     public FrequencyRandomOffsets(TransitLayer data) {
         this.data = data;
         if (!data.hasFrequencies) {

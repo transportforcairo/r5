@@ -6,6 +6,7 @@ import com.conveyal.r5.profile.FastRaptorWorker;
 import com.conveyal.r5.profile.McRaptorSuboptimalPathProfileRouter.McRaptorState;
 import com.conveyal.r5.profile.ProfileRequest;
 import com.conveyal.r5.transit.TransitLayer;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonSubTypes;
 import com.fasterxml.jackson.annotation.JsonTypeInfo;
 
@@ -47,7 +48,21 @@ public abstract class InRoutingFareCalculator implements Serializable {
     // injected on load
     public transient TransitLayer transitLayer;
 
+    /**
+     * Whether one instance can price states on several threads at once. The fare router then searches several
+     * departure times in parallel. Calculators that keep mutable state while pricing must return false.
+     */
+    @JsonIgnore
+    public boolean isThreadSafe () {
+        return false;
+    }
+
     public static Collater getCollator (ProfileRequest request){
+        return getCollator(request, request.maxFare);
+    }
+
+    /** A collator keeping the fastest state whose fare does not exceed the given maximum. */
+    public static Collater getCollator (ProfileRequest request, int maxFare){
         return (states, maxClockTime) -> {
             McRaptorState best = null;
             for (McRaptorState state : states) {
@@ -56,7 +71,7 @@ public abstract class InRoutingFareCalculator implements Serializable {
                 // of possibilities that is too large to be stored.
                 FareBounds fareAtState = request.inRoutingFareCalculator.calculateFare(state, maxClockTime);
 
-                if (fareAtState.cumulativeFarePaid > request.maxFare) {
+                if (fareAtState.cumulativeFarePaid > maxFare) {
                     continue;
                 }
 

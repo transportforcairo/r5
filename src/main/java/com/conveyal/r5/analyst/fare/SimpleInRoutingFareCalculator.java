@@ -24,4 +24,10 @@ public class SimpleInRoutingFareCalculator extends InRoutingFareCalculator {
     public String getType() {
         return "simple";
     }
+
+    /** Pricing keeps no state, so threads can share one instance. */
+    @Override
+    public boolean isThreadSafe () {
+        return true;
+    }
 }

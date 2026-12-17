@@ -28,6 +28,7 @@ import org.locationtech.jts.geom.Envelope;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.Arrays;
 import java.util.BitSet;
 import java.util.EnumSet;
 import java.util.List;
@@ -64,6 +65,27 @@ public class TravelTimeComputer {
      * on what's in the task it's given. TODO factor out each major step of this process into private methods.
      */
     public OneOriginResult computeTravelTimes() {
+        return compute(null)[0];
+    }
+
+    /**
+     * Travel times for several fare caps from one search: the access search and the fare-based routing are done once
+     * for the highest cap, then travel times are collated and propagated for each cap. The request must include a
+     * fare calculator; its maxFare is ignored. Results are in the same order as the caps, and match what separate
+     * requests with each cap as maxFare would give.
+     */
+    public OneOriginResult[] computeTravelTimesForFareCaps (int... maxFares) {
+        if (request.inRoutingFareCalculator == null) {
+            throw new IllegalArgumentException("Fare caps need a fare calculator in the request.");
+        }
+        if (maxFares.length == 0) throw new IllegalArgumentException("At least one fare cap is needed.");
+        return compute(maxFares);
+    }
+
+    /** One result per fare cap, or a single result for the request's own maxFare when fareCaps is null. */
+    private OneOriginResult[] compute (int[] fareCaps) {
+        long startNanos = System.nanoTime();
+        int nResults = fareCaps == null ? 1 : fareCaps.length;
 
         // 0. Preliminary range checking and setup =====================================================================
         if (!request.directModes.equals(request.accessModes)) {
@@ -83,7 +105,8 @@ public class TravelTimeComputer {
 
         // Create an object that accumulates travel times at each destination, simplifying them into percentiles.
         // TODO Create and encapsulate this object within the propagator.
-        TravelTimeReducer travelTimeReducer = new TravelTimeReducer(request, network);
+        TravelTimeReducer[] travelTimeReducers = new TravelTimeReducer[nResults];
+        for (int r = 0; r < nResults; r++) travelTimeReducers[r] = new TravelTimeReducer(request, network);
 
         // Find the set of destinations for a travel time calculation, not yet linked to the street network, and with
         // no associated opportunities. By finding the extents and destinations up front, we ensure the exact same
@@ -103,7 +126,7 @@ public class TravelTimeComputer {
             WebMercatorExtents destinationGridExtents = request.getWebMercatorExtents();
             // Make a WebMercatorGridPointSet with the right extents, referring to the network's base grid and linkage.
             destinations = AnalysisWorkerTask.gridPointSetCache.get(destinationGridExtents, network.fullExtentGridPointSet);
-            travelTimeReducer.checkOpportunityExtents(destinations);
+            for (TravelTimeReducer reducer : travelTimeReducers) reducer.checkOpportunityExtents(destinations);
         }
 
         // I. Access to transit (or direct non-transit travel to destination) ==========================================
@@ -280,7 +303,7 @@ public class TravelTimeComputer {
             // The origin point was not even linked to the street network.
             // Calling finish() before streaming in any travel times to destinations is designed to produce the right result.
             LOG.info("Origin point was outside the street network. Skipping routing and propagation, and returning default result.");
-            return travelTimeReducer.finish();
+            return finishAll(travelTimeReducers);
         }
 
         // Short circuit unnecessary transit routing: If the origin was linked to a road, but no transit stations
@@ -292,10 +315,14 @@ public class TravelTimeComputer {
             for (int target = 0; target < nTargets; target++) {
                 // TODO: pull this loop out into a method: travelTimeReducer.recordPointSetTimes(accessTimes)
                 final int travelTimeSeconds = nonTransitTravelTimesToDestinations.getTravelTimeToPoint(target);
-                travelTimeReducer.recordUnvaryingTravelTimeAtTarget(target, travelTimeSeconds);
+                for (TravelTimeReducer reducer : travelTimeReducers) {
+                    reducer.recordUnvaryingTravelTimeAtTarget(target, travelTimeSeconds);
+                }
             }
-            return travelTimeReducer.finish();
+            return finishAll(travelTimeReducers);
         }
+
+        long accessDoneNanos = System.nanoTime();
 
         // II. Transit Routing ========================================================================================
         // Transit stops were reached. Perform transit routing from those stops to all other reachable stops. The result
@@ -306,7 +333,8 @@ public class TravelTimeComputer {
             onDemandEgress = OnDemandEgress.prepare(network, request, destinations);
         }
 
-        int[][] transitTravelTimesToStops;
+        // Travel times to stops for each result: [result][iteration][stop].
+        int[][][] transitTravelTimesToStops = new int[nResults][][];
         // The clock time at which each iteration leaves the origin, which on-demand egress needs to check that its
         // services are running when riders alight.
         int[] departureTimeForIteration;
@@ -325,24 +353,34 @@ public class TravelTimeComputer {
             // Run the main RAPTOR algorithm to find paths and travel times to all stops in the network.
             // Returns the total travel times as a 2D array of [searchIteration][destinationStopIndex].
             // Additional detailed path information is retained in the FastRaptorWorker after routing.
-            transitTravelTimesToStops = worker.route();
+            transitTravelTimesToStops[0] = worker.route();
             departureTimeForIteration = worker.departureTimeForIteration;
         } else {
+            int[] caps = fareCaps == null ? new int[] {request.maxFare} : fareCaps;
+            // Search once allowing the highest cap. Pruning only removes states that cannot end within that cap, and
+            // any state that dominates one within a lower cap is itself within it, so each cap's result is the same
+            // as from a search with that cap alone.
+            final int highestCap = Arrays.stream(caps).max().getAsInt();
             // TODO maxClockTime could provide a tighter bound, as it could be based on the actual departure time, not the last possible
             IntFunction<DominatingList> listSupplier =
                     (departureTime) -> new FareDominatingList(
                             request.inRoutingFareCalculator,
-                            request.maxFare,
+                            highestCap,
                             departureTime + request.maxTripDurationMinutes * FastRaptorWorker.SECONDS_PER_MINUTE);
             // Start from the same access times as the time-only router, including any reached using on-demand
             // services, rather than letting McRAPTOR run its own single-mode access search.
             McRaptorSuboptimalPathProfileRouter mcRaptorWorker = new McRaptorSuboptimalPathProfileRouter(network,
                     request, bestAccessOptions.getTimesByLegMode(), null, listSupplier,
                     InRoutingFareCalculator.getCollator(request));
+            mcRaptorWorker.setCollators(Arrays.stream(caps)
+                    .mapToObj(cap -> InRoutingFareCalculator.getCollator(request, cap))
+                    .toArray(InRoutingFareCalculator.Collater[]::new));
             mcRaptorWorker.route();
-            transitTravelTimesToStops = mcRaptorWorker.getBestTimes();
+            for (int r = 0; r < nResults; r++) transitTravelTimesToStops[r] = mcRaptorWorker.getBestTimes(r);
             departureTimeForIteration = mcRaptorWorker.getDepartureTimes();
         }
+
+        long transitDoneNanos = System.nanoTime();
 
         // III. Egress Propagation ======================================================================================
         // Propagate these travel times for every iteration at every stop out to the destination points, via streets.
@@ -350,48 +388,61 @@ public class TravelTimeComputer {
         // Prepare a set of modes, all of which will simultaneously be used for on-street egress.
         EnumSet<StreetMode> egressStreetModes = LegMode.toStreetModeSet(request.egressModes);
 
-        // This propagator will link the destinations to the street layer for all modes as needed.
-        PerTargetPropagater perTargetPropagater = new PerTargetPropagater(
-                destinations,
-                network.streetLayer,
-                egressStreetModes,
-                request,
-                transitTravelTimesToStops,
-                nonTransitTravelTimesToDestinations.travelTimes
-        );
+        OneOriginResult[] results = new OneOriginResult[nResults];
+        for (int r = 0; r < nResults; r++) {
+            // This propagator will link the destinations to the street layer for all modes as needed.
+            PerTargetPropagater perTargetPropagater = new PerTargetPropagater(
+                    destinations,
+                    network.streetLayer,
+                    egressStreetModes,
+                    request,
+                    transitTravelTimesToStops[r],
+                    nonTransitTravelTimesToDestinations.travelTimes
+            );
 
-        // We cannot yet merge the functionality of the TravelTimeReducer into the PerTargetPropagator
-        // because in the non-transit case we call the reducer directly (see above).
-        perTargetPropagater.travelTimeReducer = travelTimeReducer;
+            // We cannot yet merge the functionality of the TravelTimeReducer into the PerTargetPropagator
+            // because in the non-transit case we call the reducer directly (see above).
+            perTargetPropagater.travelTimeReducer = travelTimeReducers[r];
 
-        if (onDemandEgress != null) {
-            // The propagator tests service availability against per-iteration clock times,
-            // so it needs the departure times alongside the durations.
-            perTargetPropagater.onDemandEgress = onDemandEgress;
-            perTargetPropagater.departureTimeForIteration = departureTimeForIteration;
-        }
-
-        // When path results are needed (directly requested, or for a Taui site), read them from the worker,
-        // annotating with the access mode, then use the annotated paths to initialize the appropriate field in the
-        // propagater. Not supported for fare requests, which use the McRaptor router and path style.
-        if ((request.includePathResults || request.makeTauiSite) && worker != null) {
-            perTargetPropagater.departureTimeForIteration = worker.departureTimeForIteration;
-            perTargetPropagater.pathsToStopsForIteration = worker.pathsPerIteration.stream().peek(paths -> {
-                for (Path path : paths) {
-                    if (path != null) {
-                        path.patternSequence.stopSequence.setAccess(bestAccessOptions);
-                    }
-                }
-            }).collect(Collectors.toList());
-            // Initialize the propagater's pathWriter to write Taui results directly to storage (instead of returning
-            // them to the backend).
-            if (request.makeTauiSite) {
-                perTargetPropagater.pathWriter = new PathWriter(request);
+            if (onDemandEgress != null) {
+                // The propagator tests service availability against per-iteration clock times,
+                // so it needs the departure times alongside the durations.
+                perTargetPropagater.onDemandEgress = onDemandEgress;
+                perTargetPropagater.departureTimeForIteration = departureTimeForIteration;
             }
+
+            // When path results are needed (directly requested, or for a Taui site), read them from the worker,
+            // annotating with the access mode, then use the annotated paths to initialize the appropriate field in the
+            // propagater. Not supported for fare requests, which use the McRaptor router and path style.
+            if ((request.includePathResults || request.makeTauiSite) && worker != null) {
+                perTargetPropagater.departureTimeForIteration = worker.departureTimeForIteration;
+                perTargetPropagater.pathsToStopsForIteration = worker.pathsPerIteration.stream().peek(paths -> {
+                    for (Path path : paths) {
+                        if (path != null) {
+                            path.patternSequence.stopSequence.setAccess(bestAccessOptions);
+                        }
+                    }
+                }).collect(Collectors.toList());
+                // Initialize the propagater's pathWriter to write Taui results directly to storage (instead of returning
+                // them to the backend).
+                if (request.makeTauiSite) {
+                    perTargetPropagater.pathWriter = new PathWriter(request);
+                }
+            }
+            results[r] = perTargetPropagater.propagate();
         }
+        long doneNanos = System.nanoTime();
+        LOG.info("Travel time phases: access {} ms, transit routing {} ms, propagation {} ms, total {} ms.",
+                (accessDoneNanos - startNanos) / 1_000_000, (transitDoneNanos - accessDoneNanos) / 1_000_000,
+                (doneNanos - transitDoneNanos) / 1_000_000, (doneNanos - startNanos) / 1_000_000);
+        return results;
 
-        return perTargetPropagater.propagate();
+    }
 
+    private static OneOriginResult[] finishAll (TravelTimeReducer[] reducers) {
+        OneOriginResult[] results = new OneOriginResult[reducers.length];
+        for (int r = 0; r < reducers.length; r++) results[r] = reducers[r].finish();
+        return results;
     }
 
     /// Determine the set of stops from which any of this task's destinations can be reached by an egress leg. When

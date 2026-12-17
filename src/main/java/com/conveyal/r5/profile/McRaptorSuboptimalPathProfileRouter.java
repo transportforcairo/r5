@@ -33,6 +33,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 
 /**
  * A profile routing implementation which uses McRAPTOR to store bags of arrival times and paths per
@@ -51,16 +52,23 @@ public class McRaptorSuboptimalPathProfileRouter {
 
     private final boolean DUMP_STOPS = false;
 
-    /** Use a list for the iterations since we aren't sure how many there will be (we're using random sampling over the departure minutes) */
-    public List<int[]> timesAtStopsEachIteration = new ArrayList<>();
-    /** The departure time of each iteration in timesAtStopsEachIteration, in the same order. */
-    private final List<Integer> departureTimeEachIteration = new ArrayList<>();
+    /**
+     * Travel times to stops for each iteration (sampled departure time) and each collator: [iteration][collator][stop].
+     * Null until route() has run with at least one collator.
+     */
+    private int[][][] collatedTimes;
+    /** The departure time of each iteration, in the same order as collatedTimes. */
+    private int[] departureTimeEachIteration = EMPTY_INT_ARRAY;
 
     private TransportNetwork network;
     private ProfileRequest request;
     private Map<LegMode, TIntIntMap> accessTimes;
     private Map<LegMode, TIntIntMap> egressTimes = null;
-    private InRoutingFareCalculator.Collater collapseParetoSurfaceToTime;
+    /**
+     * Each collator collapses the Pareto set of states at a stop to one travel time, for example the fastest state
+     * within one fare cap. With several collators (one per fare cap), one search answers every cap.
+     */
+    private InRoutingFareCalculator.Collater[] collators;
 
     private FrequencyRandomOffsets offsets;
 
@@ -112,7 +120,9 @@ public class McRaptorSuboptimalPathProfileRouter {
         this.accessTimes = accessTimes;
         this.egressTimes = egressTimes;
         this.listSupplier = listSupplier;
-        this.collapseParetoSurfaceToTime = collapseParetoSurfaceToTime;
+        this.collators = collapseParetoSurfaceToTime == null
+                ? new InRoutingFareCalculator.Collater[0]
+                : new InRoutingFareCalculator.Collater[] {collapseParetoSurfaceToTime};
         this.touchedStops = new BitSet(network.transitLayer.getStopCount());
         this.touchedPatterns = new BitSet(network.transitLayer.tripPatterns.size());
         this.patternsNearDestination = new BitSet(network.transitLayer.tripPatterns.size());
@@ -125,6 +135,22 @@ public class McRaptorSuboptimalPathProfileRouter {
         // Leaving out an argument will make it use a combination of time and
         // the instance's identity hash code, which makes it truly random for all practical purposes.
         this.mersenneTwister = new MersenneTwister((int) (Double.hashCode(request.fromLat) ^ Double.hashCode(request.fromLon)));
+    }
+
+    /**
+     * Use several collators, for example one per fare cap, so that one search gives travel times for each of them.
+     * The list supplier must then allow the highest fare cap. Results are read with getBestTimes(collatorIndex).
+     */
+    public void setCollators (InRoutingFareCalculator.Collater... collators) {
+        this.collators = collators;
+    }
+
+    /** A router for the same search, with its own search state, to run some of the departure times on another thread. */
+    private McRaptorSuboptimalPathProfileRouter copyForAnotherThread () {
+        McRaptorSuboptimalPathProfileRouter copy = new McRaptorSuboptimalPathProfileRouter(
+                network, request, accessTimes, null, listSupplier, null, false);
+        copy.collators = collators;
+        return copy;
     }
 
     /** Get a McRAPTOR state bag for every departure minute */
@@ -174,57 +200,83 @@ public class McRaptorSuboptimalPathProfileRouter {
             departureTimes = generateDepartureTimesToSample(request);
         }
 
-        for (int n = 0; n < departureTimes.size(); n++) {
-            departureTime = departureTimes.get(n);
+        int nIterations = departureTimes.size();
+        collatedTimes = new int[nIterations][][];
+        departureTimeEachIteration = departureTimes.stream().mapToInt(Integer::intValue).toArray();
+        // Frequency offsets are drawn from a generator seeded per iteration, so results do not depend on which thread
+        // runs an iteration and are repeatable from one run to the next.
+        long seedBase = Double.hashCode(request.fromLat) ^ ((long) Double.hashCode(request.fromLon) << 32);
 
-            // we're not using range-raptor so it's safe to change the schedule on each search
-            offsets.randomize();
+        // Departure times are independent searches. Run them on several threads when nothing needs the states
+        // themselves (as point-to-point queries do) and the fare calculator can be shared between threads.
+        boolean parallel = egressTimes == null && !saveFinalStates && nIterations > 1
+                && request.inRoutingFareCalculator != null && request.inRoutingFareCalculator.isThreadSafe()
+                && Runtime.getRuntime().availableProcessors() > 1;
+        if (parallel) {
+            ThreadLocal<McRaptorSuboptimalPathProfileRouter> routers =
+                    ThreadLocal.withInitial(this::copyForAnotherThread);
+            final List<Integer> times = departureTimes;
+            IntStream.range(0, nIterations).parallel().forEach(n -> {
+                McRaptorSuboptimalPathProfileRouter router = routers.get();
+                router.searchOneDepartureTime(times.get(n), seedBase + n);
+                collatedTimes[n] = router.collateTravelTimes(times.get(n));
+            });
+        } else {
+            for (int n = 0; n < nIterations; n++) {
+                departureTime = departureTimes.get(n);
+                searchOneDepartureTime(departureTime, seedBase + n);
 
-            bestStates.clear();
-            // Target pruning must only compare against arrivals found from this departure time, not earlier ones.
-            bestTimesAtTargetByAccessMode.clear();
-            touchedPatterns.clear();
-            touchedStops.clear();
-            // Round 0 is in essence non-transit access.
-            round = 0;
-            // final to allow use in the lambda function below
-            final int finalDepartureTime = departureTime;
-
-            // enqueue/relax access times, which are seconds of travel time (not clock time) by mode from the origin
-            // to nearby stops
-            accessTimes.forEach((mode, times) -> times.forEachEntry((stop, accessTime) -> {
-                if (addState(stop, -1, -1, finalDepartureTime + accessTime, -1, -1, -1, null, mode))
-                    touchedStops.set(stop);
-
-                return true;
-            }));
-
-            markPatterns();
-
-            round++;
-
-            // NB the walk search is an initial round, so MAX_ROUNDS + 1
-            while (doOneRound() && round < request.maxRides + 1);
-
-            // TODO this means we wind up with some duplicated states.
-            if (egressTimes != null) {
-                // In a PointToPointQuery (for Modeify), egressTimes will already be computed
-                Collection<McRaptorState> states = doPropagationToDestination(finalDepartureTime);
-                codominatingStatesToBeReturned.addAll(states);
-                if (saveFinalStates) finalStatesByDepartureTime.put(departureTime, states);
+                // TODO this means we wind up with some duplicated states.
+                if (egressTimes != null) {
+                    // In a PointToPointQuery (for Modeify), egressTimes will already be computed
+                    Collection<McRaptorState> states = doPropagationToDestination(departureTime);
+                    codominatingStatesToBeReturned.addAll(states);
+                    if (saveFinalStates) finalStatesByDepartureTime.put(departureTime, states);
+                }
+                collatedTimes[n] = collateTravelTimes(departureTime);
+                LOG.debug("minute {} / {}", n + 1, request.monteCarloDraws);
             }
-
-            if (collapseParetoSurfaceToTime != null) {
-                collateTravelTimes(departureTime);
-            }
-
-            LOG.info("minute {} / {}", n + 1, request.monteCarloDraws);
         }
 
-        LOG.info("McRAPTOR took {}ms", System.currentTimeMillis() - startTime);
+        LOG.info("McRAPTOR took {}ms for {} departure times{}", System.currentTimeMillis() - startTime, nIterations,
+                parallel ? " on several threads" : "");
 
         // will be empty unless this is for a PointToPointQuery.
         return codominatingStatesToBeReturned;
+    }
+
+    /** Run the search for one departure time, leaving its results in bestStates. */
+    private void searchOneDepartureTime (int departureTime, long offsetSeed) {
+        this.departureTime = departureTime;
+        // we're not using range-raptor so it's safe to change the schedule on each search
+        offsets.setSeed(offsetSeed);
+        offsets.randomize();
+
+        bestStates.clear();
+        // Target pruning must only compare against arrivals found from this departure time, not earlier ones.
+        bestTimesAtTargetByAccessMode.clear();
+        touchedPatterns.clear();
+        touchedStops.clear();
+        // Round 0 is in essence non-transit access.
+        round = 0;
+        // final to allow use in the lambda function below
+        final int finalDepartureTime = departureTime;
+
+        // enqueue/relax access times, which are seconds of travel time (not clock time) by mode from the origin
+        // to nearby stops
+        accessTimes.forEach((mode, times) -> times.forEachEntry((stop, accessTime) -> {
+            if (addState(stop, -1, -1, finalDepartureTime + accessTime, -1, -1, -1, null, mode))
+                touchedStops.set(stop);
+
+            return true;
+        }));
+
+        markPatterns();
+
+        round++;
+
+        // NB the walk search is an initial round, so MAX_ROUNDS + 1
+        while (doOneRound() && round < request.maxRides + 1);
     }
 
     /** compute access times based on the profile request. NB this does not do a search-per-mode */
@@ -692,37 +744,44 @@ public class McRaptorSuboptimalPathProfileRouter {
 
     }
 
-    private void collateTravelTimes(int departureTime) {
-        int[] timesAtStopsThisIteration = new int[network.transitLayer.getStopCount()];
-        Arrays.fill(timesAtStopsThisIteration, FastRaptorWorker.UNREACHED);
-
-        for (int stop = 0; stop < network.transitLayer.getStopCount(); stop++) {
+    /** Travel times to each stop for the search just run, one array per collator, or null with no collators. */
+    private int[][] collateTravelTimes(int departureTime) {
+        if (collators.length == 0) return null;
+        int nStops = network.transitLayer.getStopCount();
+        int maxClockTime = departureTime + request.maxTripDurationMinutes * 60;
+        int[][] times = new int[collators.length][nStops];
+        for (int[] t : times) Arrays.fill(t, FastRaptorWorker.UNREACHED);
+        for (int stop = 0; stop < nStops; stop++) {
             // find the best state at the stop
             McRaptorStateBag bag = bestStates.get(stop);
-
             if (bag == null) continue;
-            int bestClockTimeGivenConstraint = collapseParetoSurfaceToTime.collate(bag.getNonTransferStates(),
-                            departureTime + request.maxTripDurationMinutes * 60);
-            if (bestClockTimeGivenConstraint < timesAtStopsThisIteration[stop]){
-                timesAtStopsThisIteration[stop] = bestClockTimeGivenConstraint;
+            Collection<McRaptorState> states = bag.getNonTransferStates();
+            for (int c = 0; c < collators.length; c++) {
+                int bestClockTimeGivenConstraint = collators[c].collate(states, maxClockTime);
+                if (bestClockTimeGivenConstraint != FastRaptorWorker.UNREACHED) {
+                    times[c][stop] = bestClockTimeGivenConstraint - departureTime;
+                }
             }
         }
-
-        for (int i = 0; i < timesAtStopsThisIteration.length; i++) {
-            if (timesAtStopsThisIteration[i] != FastRaptorWorker.UNREACHED) timesAtStopsThisIteration[i] -= departureTime;
-        }
-
-        timesAtStopsEachIteration.add(timesAtStopsThisIteration);
-        departureTimeEachIteration.add(departureTime);
+        return times;
     }
 
+    /** Travel times to stops for each iteration from the first collator: [iteration][stop]. */
     public int[][] getBestTimes() {
-        return timesAtStopsEachIteration.toArray(new int[timesAtStopsEachIteration.size()][]);
+        return getBestTimes(0);
+    }
+
+    /** Travel times to stops for each iteration from the given collator: [iteration][stop]. */
+    public int[][] getBestTimes(int collatorIndex) {
+        if (collatedTimes == null || collators.length == 0) return new int[0][];
+        int[][] result = new int[collatedTimes.length][];
+        for (int n = 0; n < collatedTimes.length; n++) result[n] = collatedTimes[n][collatorIndex];
+        return result;
     }
 
     /// @return the departure time (seconds after midnight) of each iteration, in the same order as getBestTimes().
     public int[] getDepartureTimes() {
-        return departureTimeEachIteration.stream().mapToInt(Integer::intValue).toArray();
+        return departureTimeEachIteration.clone();
     }
 
     /** Mark patterns at touched stops, to be explored in a subsequent round */

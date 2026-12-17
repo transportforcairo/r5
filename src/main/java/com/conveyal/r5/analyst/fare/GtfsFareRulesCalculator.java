@@ -81,6 +81,12 @@ public class GtfsFareRulesCalculator extends InRoutingFareCalculator {
         return "gtfs";
     }
 
+    /** Pricing only reads the transit layer and an index built once under a lock, so threads can share it. */
+    @Override
+    public boolean isThreadSafe () {
+        return true;
+    }
+
     @Override
     public FareBounds calculateFare (McRaptorState state, int maxClockTime) {
         return priceRides(ridesOf(state), index(), maxClockTime);
