@@ -549,11 +549,14 @@ public class McRaptorSuboptimalPathProfileRouter {
                 }
             }
             if (!pickUp || !bestStatesBeforeRound.containsKey(hopPoint)) continue;
-            if (pattern.hasFrequencies && pattern.hasSchedules) {
-                throw new IllegalStateException("McRAPTOR router does not support frequencies and schedules in the same trip pattern!");
-            }
             for (McRaptorState state : bestStatesBeforeRound.get(hopPoint)) {
                 if (state.round != round - 1) continue; // don't continually reexplore states
+                // Board the earliest departure, scheduled or frequency-based, considering every frequency entry.
+                int earliestPossibleBoardTime = state.time + BOARD_SLACK;
+                int bestTrip = -1;
+                int bestDeparture = Integer.MAX_VALUE;
+                boolean bestIsFrequency = false;
+                boolean scheduledFound = false;
                 int currentTrip = -1;
                 for (TripSchedule tripSchedule : pattern.tripSchedules) {
                     currentTrip++;
@@ -562,17 +565,16 @@ public class McRaptorSuboptimalPathProfileRouter {
                         continue;
                     }
                     int departureHere = departureAt(tripSchedule, hop, fraction);
-                    if (pattern.hasSchedules) {
-                        // Trips are sorted by departure, so the first one that can be boarded is the earliest.
-                        if (departureHere > state.time + BOARD_SLACK) {
-                            states.add(state);
-                            tripIndicesInPattern.put(state, currentTrip);
-                            boardStopPositionInPattern.put(state, hop);
-                            boardHopFractions.put(state, fraction);
-                            break;
+                    if (tripSchedule.headwaySeconds == null) {
+                        // Scheduled trips are sorted by departure, so the first one that can be boarded is the earliest.
+                        if (scheduledFound || departureHere <= earliestPossibleBoardTime) continue;
+                        scheduledFound = true;
+                        if (departureHere < bestDeparture) {
+                            bestDeparture = departureHere;
+                            bestTrip = currentTrip;
+                            bestIsFrequency = false;
                         }
                     } else {
-                        int earliestPossibleBoardTime = state.time + BOARD_SLACK;
                         for (int frequencyEntry = 0; frequencyEntry < tripSchedule.startTimes.length; frequencyEntry++) {
                             int departure = tripSchedule.startTimes[frequencyEntry] +
                                     offsets.getOffsetSeconds(tripSchedule, frequencyEntry) + departureHere;
@@ -582,13 +584,20 @@ public class McRaptorSuboptimalPathProfileRouter {
                                 departure += tripSchedule.headwaySeconds[frequencyEntry];
                             }
                             if (departure > latestDeparture) continue;
-                            states.add(state);
-                            tripIndicesInPattern.put(state, currentTrip);
-                            boardTimeForFrequencyTrips.put(state, departure);
-                            boardStopPositionInPattern.put(state, hop);
-                            boardHopFractions.put(state, fraction);
+                            if (departure < bestDeparture) {
+                                bestDeparture = departure;
+                                bestTrip = currentTrip;
+                                bestIsFrequency = true;
+                            }
                         }
                     }
+                }
+                if (bestTrip >= 0) {
+                    states.add(state);
+                    tripIndicesInPattern.put(state, bestTrip);
+                    if (bestIsFrequency) boardTimeForFrequencyTrips.put(state, bestDeparture);
+                    boardStopPositionInPattern.put(state, hop);
+                    boardHopFractions.put(state, fraction);
                 }
             }
         }
