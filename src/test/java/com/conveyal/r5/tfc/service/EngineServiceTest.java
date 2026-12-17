@@ -1,0 +1,197 @@
+package com.conveyal.r5.tfc.service;
+
+import com.conveyal.r5.common.JsonUtilities;
+import com.fasterxml.jackson.databind.JsonNode;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Test;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.net.ServerSocket;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Comparator;
+import java.util.stream.Stream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Starts the engine service on the synthetic continuous-stopping feed (a bus along one street in Columbus, Ohio, with
+ * a flat default fare) and calls its endpoints over HTTP.
+ */
+public class EngineServiceTest {
+
+    private static final double ORIGIN_LAT = 39.9803, ORIGIN_LON = -83.02;
+
+    private static Path tempDir;
+    private static EngineService service;
+    private static int port;
+    private static final HttpClient client = HttpClient.newHttpClient();
+
+    @BeforeAll
+    static void start () throws Exception {
+        tempDir = Files.createTempDirectory("engine-service-test");
+        try (InputStream is = EngineServiceTest.class.getResourceAsStream("/com/conveyal/r5/analyst/scenario/columbus.osm.pbf")) {
+            Files.copy(is, tempDir.resolve("columbus.osm.pbf"));
+        }
+        Path feed = new File(EngineServiceTest.class.getClassLoader().getResource("gtfs/continuous/basic").toURI()).toPath();
+        zip(feed, tempDir.resolve("bus.zip"));
+        try (ServerSocket socket = new ServerSocket(0)) {
+            port = socket.getLocalPort();
+        }
+        String config = """
+                {
+                  "port": %d,
+                  "cacheDirectory": "cache",
+                  "cities": [{
+                    "id": "columbus",
+                    "name": "Test street",
+                    "osm": "columbus.osm.pbf",
+                    "gtfs": ["bus.zip"],
+                    "network": { "continuousStopSpacingMeters": 50 },
+                    "defaultDate": "2026-06-03",
+                    "fares": { "currency": "USD", "defaultFare": 2.0 }
+                  }]
+                }
+                """.formatted(port);
+        service = startService(config);
+    }
+
+    private static EngineService startService (String configJson) throws Exception {
+        ServiceConfig config = JsonUtilities.lenientObjectMapper.readValue(configJson, ServiceConfig.class);
+        EngineService s = new EngineService(config, tempDir);
+        s.start();
+        s.prepareNetworks().join();
+        return s;
+    }
+
+    @AfterAll
+    static void stop () {
+        if (service != null) service.stop();
+        try (Stream<Path> paths = Files.walk(tempDir)) {
+            paths.sorted(Comparator.reverseOrder()).forEach(path -> path.toFile().delete());
+        } catch (IOException e) {
+            // best effort on Windows
+        }
+    }
+
+    @Test
+    void healthAndCitiesReportTheNetwork () throws Exception {
+        JsonNode health = get("/health");
+        assertEquals("ok", health.get("status").asText());
+        assertEquals("READY", health.get("cities").get(0).get("status").asText());
+        JsonNode city = get("/cities").get(0);
+        assertEquals("columbus", city.get("id").asText());
+        assertTrue(city.get("stops").asInt() > 0);
+        assertEquals(16, city.get("networkKey").asText().length());
+    }
+
+    @Test
+    void isochroneGivesOneGridPerFareCap () throws Exception {
+        String body = """
+                {"lat": %f, "lon": %f, "fromTime": "07:50", "toTime": "08:10", "maxTripMinutes": 45,
+                 "fareCaps": [0, 200], "samples": 5}
+                """.formatted(ORIGIN_LAT, ORIGIN_LON);
+        HttpResponse<String> response = post("/isochrone", body);
+        assertEquals(200, response.statusCode(), response.body());
+        JsonNode result = JsonUtilities.objectMapper.readTree(response.body());
+        JsonNode grid = result.get("grid");
+        int cells = grid.get("width").asInt() * grid.get("height").asInt();
+        JsonNode results = result.get("results");
+        assertEquals(2, results.size());
+        int[] reached = new int[2];
+        for (int c = 0; c < 2; c++) {
+            JsonNode times = results.get(c).get("travelTimes").get(0);
+            assertEquals(cells, times.size());
+            for (JsonNode t : times) if (t.asInt() >= 0) reached[c]++;
+        }
+        // With a zero cap only walking is possible; paying for the bus reaches more of the street.
+        assertTrue(reached[0] > 0, "walking reaches some cells");
+        assertTrue(reached[1] > reached[0], "the bus reaches more: " + reached[0] + " vs " + reached[1]);
+        assertEquals("fare-aware (McRAPTOR)", result.get("provenance").get("router").asText());
+
+        // Without fare caps the time-only router answers, reaching at least as much as the highest cap.
+        HttpResponse<String> timeOnly = post("/isochrone", """
+                {"lat": %f, "lon": %f, "fromTime": "07:50", "toTime": "08:10", "maxTripMinutes": 45}
+                """.formatted(ORIGIN_LAT, ORIGIN_LON));
+        assertEquals(200, timeOnly.statusCode(), timeOnly.body());
+        JsonNode plain = JsonUtilities.objectMapper.readTree(timeOnly.body()).get("results");
+        assertEquals(1, plain.size());
+        int reachedTimeOnly = 0;
+        for (JsonNode t : plain.get(0).get("travelTimes").get(0)) if (t.asInt() >= 0) reachedTimeOnly++;
+        assertTrue(reachedTimeOnly >= reached[1]);
+    }
+
+    @Test
+    void badRequestsGetClearErrors () throws Exception {
+        HttpResponse<String> outside = post("/isochrone", "{\"lat\": 30.0, \"lon\": 31.2}");
+        assertEquals(400, outside.statusCode());
+        assertTrue(outside.body().contains("outside"));
+        HttpResponse<String> times = post("/isochrone",
+                "{\"lat\": %f, \"lon\": %f, \"fromTime\": \"09:00\", \"toTime\": \"08:00\"}".formatted(ORIGIN_LAT, ORIGIN_LON));
+        assertEquals(400, times.statusCode());
+        HttpResponse<String> city = post("/isochrone", "{\"city\": \"nowhere\", \"lat\": 0, \"lon\": 0}");
+        assertEquals(400, city.statusCode());
+    }
+
+    @Test
+    void aSecondStartLoadsTheSavedNetwork () throws Exception {
+        File[] saved = tempDir.resolve("cache").toFile().listFiles((dir, name) -> name.endsWith(".dat"));
+        assertEquals(1, saved.length);
+        long modified = saved[0].lastModified();
+        int otherPort;
+        try (ServerSocket socket = new ServerSocket(0)) {
+            otherPort = socket.getLocalPort();
+        }
+        String config = """
+                {"port": %d, "cacheDirectory": "cache", "cities": [{"id": "columbus", "osm": "columbus.osm.pbf",
+                 "gtfs": ["bus.zip"], "network": { "continuousStopSpacingMeters": 50 }, "defaultDate": "2026-06-03"}]}
+                """.formatted(otherPort);
+        EngineService second = startService(config);
+        try {
+            assertEquals(CityNetwork.Status.READY, second.city("columbus").status());
+            assertEquals(service.city("columbus").key(), second.city("columbus").key());
+            assertEquals(modified, saved[0].lastModified(), "the saved network was reused, not rebuilt");
+        } finally {
+            second.stop();
+        }
+    }
+
+    private static JsonNode get (String path) throws Exception {
+        HttpResponse<String> response = client.send(
+                HttpRequest.newBuilder(URI.create("http://localhost:" + port + path)).GET().build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode(), response.body());
+        return JsonUtilities.objectMapper.readTree(response.body());
+    }
+
+    private static HttpResponse<String> post (String path, String body) throws Exception {
+        return client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
+                        .header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(body)).build(),
+                HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static void zip (Path sourceDir, Path target) throws IOException {
+        try (ZipOutputStream zip = new ZipOutputStream(new FileOutputStream(target.toFile()))) {
+            for (File file : sourceDir.toFile().listFiles()) {
+                if (!file.isFile() || !file.getName().endsWith(".txt") || file.getName().equals("description.txt")) {
+                    continue;
+                }
+                zip.putNextEntry(new ZipEntry(file.getName()));
+                Files.copy(file.toPath(), zip);
+                zip.closeEntry();
+            }
+        }
+    }
+}
