@@ -430,6 +430,11 @@ public class McRaptorSuboptimalPathProfileRouter {
                                 }
                             }
                         } else if (pattern.hasFrequencies) {
+                            // Board the earliest departure over all frequency-based trips and all their frequency
+                            // entries. Each state is added once, as later entries would otherwise overwrite the
+                            // boarding time and trip recorded for it.
+                            int bestTrip = -1;
+                            int bestDeparture = Integer.MAX_VALUE;
                             for (TripSchedule tripSchedule : pattern.tripSchedules) {
                                 currentTrip++;
                                 if (!servicesActive.get(tripSchedule.serviceCode) ||
@@ -459,11 +464,17 @@ public class McRaptorSuboptimalPathProfileRouter {
                                     // on end time may not actually occur
                                     if (departure > latestDeparture) continue;
 
-                                    states.add(state);
-                                    tripIndicesInPattern.put(state, currentTrip);
-                                    boardTimeForFrequencyTrips.put(state, departure);
-                                    boardStopPositionInPattern.put(state, stopPositionInPattern);
+                                    if (departure < bestDeparture) {
+                                        bestDeparture = departure;
+                                        bestTrip = currentTrip;
+                                    }
                                 }
+                            }
+                            if (bestTrip >= 0) {
+                                states.add(state);
+                                tripIndicesInPattern.put(state, bestTrip);
+                                boardTimeForFrequencyTrips.put(state, bestDeparture);
+                                boardStopPositionInPattern.put(state, stopPositionInPattern);
                             }
                         }
                     }
