@@ -34,7 +34,7 @@ public class ServiceConfig {
     /** Origins allowed to call the service from a browser (CORS). "*" allows any. */
     public String allowedOrigin = "*";
 
-    /** Optional directory of static files (the web interface) served at the root path. */
+    /** Optional directory of static files (the web interface) served at the root path, relative to this file. */
     public String webDirectory;
 
     /**

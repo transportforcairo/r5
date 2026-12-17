@@ -99,7 +99,7 @@ public class EngineService {
     public void start () {
         http = Service.ignite().port(config.port);
         if (config.webDirectory != null) {
-            Path web = Path.of(config.webDirectory).toAbsolutePath();
+            Path web = baseDirectory.resolve(config.webDirectory).toAbsolutePath().normalize();
             if (Files.isDirectory(web)) http.staticFiles.externalLocation(web.toString());
             else LOG.warn("Web directory {} not found; the interface will not be served.", web);
         }
