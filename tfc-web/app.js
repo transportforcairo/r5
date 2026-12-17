@@ -361,14 +361,18 @@ function isochrone (minutes, grid, cutoff, fareCap, index) {
     properties: { cutoffMinutes: cutoff, fareCap: fareCap ?? null, label: capLabel(fareCap), index } };
 }
 
-// Cells reached within the cutoff with hail-and-ride but not without it, as one GeoJSON feature.
+// The area reached within the cutoff with hail-and-ride but not without it, as one GeoJSON feature. It is contoured
+// from both travel times the way the isochrones are (at cutoff + 0.5, unreached as very far), so its edges follow the
+// orange area and the dashed line exactly instead of outlining whole grid cells.
 function gainedArea (withTimes, withoutTimes, grid, cutoff) {
+  const level = cutoff + 0.5;
   const values = new Float64Array(withTimes.length);
   for (let i = 0; i < values.length; i++) {
-    const a = withTimes[i], b = withoutTimes[i];
-    values[i] = a >= 0 && a <= cutoff && (b < 0 || b > cutoff) ? 1 : 0;
+    const a = withTimes[i] < 0 ? 1e6 : withTimes[i];
+    const b = withoutTimes[i] < 0 ? 1e6 : withoutTimes[i];
+    values[i] = Math.min(level - a, b - level);        // positive inside the area reached only with hail-and-ride
   }
-  const [contour] = contours().size([grid.width, grid.height]).thresholds([0.5])(values);
+  const [contour] = contours().size([grid.width, grid.height]).thresholds([0])(values);
   const coordinates = contour.coordinates.map((polygon) => polygon.map((ring) =>
     ring.map(([x, y]) => [pixelToLon(grid.west + x, grid.zoom), pixelToLat(grid.north + y, grid.zoom)])));
   return { type: "Feature", geometry: { type: "MultiPolygon", coordinates }, properties: { gainedWithHailAndRide: true } };
