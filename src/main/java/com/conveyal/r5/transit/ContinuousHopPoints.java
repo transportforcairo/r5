@@ -15,7 +15,9 @@ import org.locationtech.jts.linearref.LengthIndexedLine;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -68,7 +70,11 @@ public class ContinuousHopPoints {
         int nPatterns = 0;
         StopGrid grid = mergeMeters > 0 ? new StopGrid(transitLayer, gtfs.feedId, mergeMeters) : null;
         int stopsBefore = transitLayer.getStopCount();
-        for (Map.Entry<TripPattern, String> entry : exemplarTripForPattern.entrySet()) {
+        // Patterns share the hop points of patterns placed before them, so place them in a fixed order (by the ID of
+        // their exemplar trip, which is unique to the pattern) to get the same network on every build.
+        List<Map.Entry<TripPattern, String>> entries = new ArrayList<>(exemplarTripForPattern.entrySet());
+        entries.sort(Map.Entry.comparingByValue());
+        for (Map.Entry<TripPattern, String> entry : entries) {
             TripPattern pattern = entry.getKey();
             if (!pattern.hasContinuousStopping()) continue;
             Trip trip = gtfs.trips.get(entry.getValue());
