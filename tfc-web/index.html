@@ -143,6 +143,10 @@
     <label>Name <input name="name" type="text" required placeholder="City or region, and the feeds' date"></label>
     <label>Street map: OpenStreetMap extract (.osm.pbf) covering the whole area
       <input name="osm" type="file" accept=".pbf" required></label>
+    <p class="muted">Download one for a country or region from
+      <a href="https://download.geofabrik.de/" target="_blank" rel="noopener">Geofabrik</a>, or draw your own area at
+      <a href="https://extract.bbbike.org/" target="_blank" rel="noopener">BBBike</a> (choose "Protocolbuffer (PBF)").
+      A smaller extract builds faster; it must still cover every stop, with room to walk around them.</p>
     <label>Public transport timetables: GTFS feeds (.zip), one or more
       <input name="gtfs" type="file" accept=".zip" multiple required></label>
     <div class="row">

@@ -56,6 +56,8 @@ public class CityNetwork {
     private volatile String builtByCommit;
     private volatile String suggestedDate;
     private volatile List<GtfsFareRulesCalculator.FeedFares> feedFares;
+    /** Stops not linked to any street, a sign that the street map does not cover the whole area. */
+    private volatile int unlinkedStops;
     /** Whether the network was added through the interface (and can be removed there) rather than configured. */
     final boolean added;
 
@@ -111,6 +113,12 @@ public class CityNetwork {
             analysisEnvelope = analysisEnvelope(loaded);
             if (config.defaultDate == null) suggestedDate = busiestDate(loaded);
             feedFares = GtfsFareRulesCalculator.faresByFeed(loaded.transitLayer);
+            int unlinked = 0;
+            for (int s = 0; s < loaded.transitLayer.getStopCount(); s++) {
+                if (loaded.transitLayer.streetVertexForStop.get(s) < 0) unlinked++;
+            }
+            unlinkedStops = unlinked;
+            if (unlinked > 0) LOG.warn("{} stops of {} are not near any street in the map", unlinked, config.id);
             Path builtBy = builtByFile(cached);
             builtByCommit = Files.exists(builtBy) ? Files.readString(builtBy).trim() : null;
             network = loaded;
@@ -250,6 +258,7 @@ public class CityNetwork {
         TransportNetwork n = network;
         if (n != null) {
             d.put("stops", n.transitLayer.getStopCount());
+            d.put("unlinkedStops", unlinkedStops);
             d.put("patterns", n.transitLayer.tripPatterns.size());
             Envelope env = analysisEnvelope;
             d.put("bounds", List.of(env.getMinX(), env.getMinY(), env.getMaxX(), env.getMaxY()));

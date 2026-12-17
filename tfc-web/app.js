@@ -106,7 +106,7 @@ function selectCity (id) {
   document.querySelectorAll(".currency").forEach((e) => (e.textContent = city.currency || "the fares' currency"));
   $("remove-network").hidden = !city.added;
   const ready = city.status === "READY";
-  $("fare-coverage").innerHTML = ready ? fareCoverage(city) : "";
+  $("fare-coverage").innerHTML = ready ? streetCoverage(city) + fareCoverage(city) : "";
   const feeds = Object.keys(city.inputs || {}).join(", ");
   if (ready) {
     $("city-status").textContent = `${city.stops.toLocaleString("en-GB")} stops and hail-and-ride points`
@@ -567,6 +567,14 @@ function suggestBudgets (city) {
   if (!city.feeds) return;                                  // not built yet: keep what is there
   $("budgets").value = Number.isFinite(lowest)
     ? [1, 2, 3, 4].map((k) => +(k * lowest).toFixed(2)).join(", ") : "";
+}
+
+// Stops the street map does not reach: the map probably does not cover the whole area.
+function streetCoverage (city) {
+  if (!city.unlinkedStops) return "";
+  return `<p class="warning">${city.unlinkedStops.toLocaleString("en-GB")} of ${city.stops.toLocaleString("en-GB")}`
+    + " stops are not near any street in the street map, so no trip can start or end there. The map may not"
+    + " cover the whole area: try a larger extract.</p>";
 }
 
 // Which feeds' routes have GTFS fares; rides on the others count as free, which users need to know.

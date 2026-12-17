@@ -100,6 +100,7 @@ public class EngineServiceTest {
         JsonNode feed = city.get("feeds").get(0);
         assertEquals(1, feed.get("routes").asInt());
         assertEquals(1, feed.get("routesWithFares").asInt());
+        assertEquals(0, city.get("unlinkedStops").asInt(), "the street map covers every stop");
     }
 
     @Test
