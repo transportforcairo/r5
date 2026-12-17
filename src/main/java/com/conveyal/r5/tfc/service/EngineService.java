@@ -29,6 +29,10 @@ import java.util.concurrent.locks.ReentrantLock;
  *     {@link RoutesRequest});</li>
  *     <li>POST /networks: add a network from an uploaded OSM extract and GTFS feeds (multipart form: name, osm, gtfs
  *     (one or more), and optionally continuousStopSpacingMeters and defaultDate);</li>
+ *     <li>PUT /networks/:id: edit a network added that way (multipart form: name, keepGtfs (each feed file to
+ *     keep), gtfs (feeds to add), osm (a new street map, or none to keep it), continuousStopSpacingMeters and
+ *     defaultDate). The network is built again in the background; the current version answers requests until the
+ *     new one is ready, and stays if the new one fails;</li>
  *     <li>DELETE /networks/:id: remove a network added that way, with its files.</li>
  * </ul>
  * "City" in the request fields and in /cities means one of these networks.
@@ -102,13 +106,14 @@ public class EngineService {
         http.before((req, res) -> {
             res.header("Access-Control-Allow-Origin", config.allowedOrigin);
             res.header("Access-Control-Allow-Headers", "Content-Type");
-            res.header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+            res.header("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS");
         });
         http.options("/*", (req, res) -> "");
         http.get("/health", (req, res) -> json(res, health()));
         http.get("/cities", (req, res) -> json(res, networks().stream().map(CityNetwork::describe).toList()));
         http.post("/networks", this::addNetwork);
         http.delete("/networks/:id", this::removeNetwork);
+        http.put("/networks/:id", this::editNetwork);
         http.post("/isochrone", this::isochrone);
         http.post("/routes", this::routes);
         http.exception(IllegalArgumentException.class, (e, req, res) -> error(res, 400, e.getMessage()));
@@ -166,7 +171,7 @@ public class EngineService {
             return error(res, 403, "The " + id + " network is set in the service's configuration file; remove it there.");
         }
         CityNetwork.Status status = city.status();
-        if (status == CityNetwork.Status.BUILDING || status == CityNetwork.Status.LOADING) {
+        if (status == CityNetwork.Status.BUILDING || status == CityNetwork.Status.LOADING || city.update != null) {
             return error(res, 409, "The " + id + " network is being prepared; remove it once that has finished.");
         }
         routingLock.lock();
@@ -181,6 +186,71 @@ public class EngineService {
         boolean allDeleted = AddedNetworks.delete(cacheDirectory, city);
         LOG.info("Removed network {}", id);
         return json(res, Map.of("removed", id, "filesDeleted", allDeleted));
+    }
+
+    private Object editNetwork (Request req, Response res) throws Exception {
+        String id = req.params("id");
+        CityNetwork city = cities.get(id);
+        if (city == null) throw new IllegalArgumentException("Unknown network " + id);
+        if (!city.added) {
+            return error(res, 403, "The " + id + " network is set in the service's configuration file; edit it there.");
+        }
+        synchronized (city) {
+            CityNetwork.Status status = city.status();
+            if (status == CityNetwork.Status.BUILDING || status == CityNetwork.Status.LOADING || city.update != null) {
+                return error(res, 409, "The " + id + " network is being prepared; edit it once that has finished.");
+            }
+            CityConfig edited = AddedNetworks.receiveEdit(req, cacheDirectory, city.config);
+            Path folder = AddedNetworks.directory(cacheDirectory, id);
+            city.updateError = null;
+            if (AddedNetworks.onlyNameChanged(edited, city.config)) {
+                AddedNetworks.writeSettings(folder, edited);
+                city.config.name = edited.name;
+                LOG.info("Renamed network {} to {}", id, edited.name);
+                return json(res, city.describe());
+            }
+            CityNetwork next = new CityNetwork(edited, folder, cacheDirectory, true);
+            city.update = next;
+            builder.submit(() -> finishEdit(city, next));
+            LOG.info("Edited network {}; queued for building", id);
+            res.status(202);
+            return json(res, city.describe());
+        }
+    }
+
+    /** Build an edited network; once it is ready, use it in place of the current version and save its settings. */
+    private void finishEdit (CityNetwork current, CityNetwork next) {
+        String id = current.config.id;
+        Path folder = AddedNetworks.directory(cacheDirectory, id);
+        next.prepare();
+        if (next.status() != CityNetwork.Status.READY) {
+            current.updateError = "The edited network could not be built, so the previous version is still used: "
+                    + next.describeError();
+            current.update = null;
+            AddedNetworks.cleanUp(cacheDirectory, current.config, current.key());   // the files of the failed edit
+            return;
+        }
+        try {
+            AddedNetworks.writeSettings(folder, next.config);
+        } catch (Exception e) {
+            LOG.error("Could not save the settings of {}", id, e);
+            current.updateError = "The edited network was built but its settings could not be saved: " + e;
+            current.update = null;
+            return;
+        }
+        routingLock.lock();
+        try {
+            cities.replace(id, current, next);
+            synchronized (resultCache) {
+                resultCache.clear();
+            }
+        } finally {
+            routingLock.unlock();
+        }
+        current.update = null;
+        System.gc();   // lets Windows release the replaced street map's files
+        AddedNetworks.cleanUp(cacheDirectory, next.config, next.key());
+        LOG.info("The edited {} network is now in use", id);
     }
 
     CityNetwork city (String id) {

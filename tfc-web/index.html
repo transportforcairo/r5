@@ -28,6 +28,7 @@
     <div id="fare-coverage" class="muted"></div>
     <div class="links">
       <button id="add-open" class="link">Add a network from your own files</button>
+      <button id="edit-network" class="link" hidden>Edit this network</button>
       <button id="remove-network" class="link danger" hidden>Remove this network</button>
     </div>
   </section>
@@ -136,18 +137,25 @@
 
 <dialog id="add">
   <form id="add-form">
-    <h2>Add a network</h2>
-    <p class="muted">Upload a street map and one or more GTFS feeds. The network is built on this computer, which
+    <h2 id="add-title">Add a network</h2>
+    <p class="muted" id="edit-intro" hidden>Add or remove feeds, replace the street map or change the settings. Files
+      you keep are not uploaded again. The network is then built again; the current version stays in use until the
+      new one is ready, and stays if the new one cannot be built.</p>
+    <p class="muted" id="add-intro">Upload a street map and one or more GTFS feeds. The network is built on this computer, which
       takes from under a minute for a town to a few minutes for a large city. It is kept for later visits. Fares
       come from the feeds' fare rules (fare_attributes.txt and fare_rules.txt).</p>
     <label>Name <input name="name" type="text" required placeholder="City or region, and the feeds' date"></label>
-    <label>Street map: OpenStreetMap extract (.osm.pbf) covering the whole area
+    <label><span id="osm-label">Street map: OpenStreetMap extract (.osm.pbf) covering the whole area</span>
       <input name="osm" type="file" accept=".pbf" required></label>
     <p class="muted">Download one for a country or region from
       <a href="https://download.geofabrik.de/" target="_blank" rel="noopener">Geofabrik</a>, or draw your own area at
       <a href="https://extract.bbbike.org/" target="_blank" rel="noopener">BBBike</a> (choose "Protocolbuffer (PBF)").
       A smaller extract builds faster; it must still cover every stop, with room to walk around them.</p>
-    <label>Public transport timetables: GTFS feeds (.zip), one or more
+    <fieldset id="keep-feeds" hidden>
+      <legend>GTFS feeds to keep (untick to remove)</legend>
+      <div id="keep-feeds-list"></div>
+    </fieldset>
+    <label><span id="gtfs-label">Public transport timetables: GTFS feeds (.zip), one or more</span>
       <input name="gtfs" type="file" accept=".zip" multiple required></label>
     <div class="row">
       <label>Hail-and-ride points every (m) <input name="continuousStopSpacingMeters" type="number" min="20"

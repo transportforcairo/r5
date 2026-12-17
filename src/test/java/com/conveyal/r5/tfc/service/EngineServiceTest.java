@@ -203,6 +203,8 @@ public class EngineServiceTest {
                     """.formatted(id, ORIGIN_LAT, ORIGIN_LON));
             assertEquals(200, times.statusCode(), times.body());
 
+            editingAddsAndRemovesFeedsAndKeepsTheOldVersionIfTheNewOneFails(id);
+
             // A network from the configuration file cannot be removed from the interface.
             assertEquals(403, delete("/networks/columbus").statusCode());
             assertEquals(400, postForm("/networks", List.<String[]>of(new String[] {"name", "No files"}),
@@ -214,6 +216,83 @@ public class EngineServiceTest {
         // Its saved network and settings are gone at once; on Windows the rest of its folder may go at the next start.
         assertTrue(!Files.exists(tempDir.resolve("cache/added").resolve(id).resolve("network.json")));
         for (JsonNode c : get("/cities")) assertTrue(!c.get("id").asText().equals(id));
+    }
+
+    private void editingAddsAndRemovesFeedsAndKeepsTheOldVersionIfTheNewOneFails (String id) throws Exception {
+        Path folder = tempDir.resolve("cache/added").resolve(id);
+        JsonNode before = city(id);
+        String feed = before.get("gtfs").get(0).asText();
+        assertEquals("bus.zip", feed, "uploaded files keep their names");
+
+        // Add a second feed: the network is built again, and the new version replaces the old one when ready.
+        Path extra = tempDir.resolve("extra.zip");
+        Files.copy(tempDir.resolve("bus.zip"), extra, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+        HttpResponse<String> edited = sendForm("PUT", "/networks/" + id, List.of(
+                new String[] {"name", "Test town (uploaded)"}, new String[] {"keepGtfs", feed},
+                new String[] {"continuousStopSpacingMeters", "50"}),
+                List.<Object[]>of(new Object[] {"gtfs", extra}));
+        assertEquals(202, edited.statusCode(), edited.body());
+        service.awaitNetworks();
+        JsonNode after = city(id);
+        assertEquals("READY", after.get("status").asText(), after.toString());
+        assertEquals(List.of("bus.zip", "extra.zip"), names(after.get("gtfs")));
+        assertEquals(2, after.get("feeds").size());
+        assertTrue(after.get("update") == null && after.get("updateError") == null, after.toString());
+        String oldKey = before.get("networkKey").asText(), newKey = after.get("networkKey").asText();
+        assertTrue(!oldKey.equals(newKey));
+        assertTrue(!Files.exists(tempDir.resolve("cache").resolve(id + "_" + oldKey + ".dat")), "old version deleted");
+        assertTrue(Files.exists(folder.resolve("extra.zip")));
+
+        // Renaming alone needs no rebuild.
+        HttpResponse<String> renamed = sendForm("PUT", "/networks/" + id, List.of(
+                new String[] {"name", "Test town, two feeds"}, new String[] {"keepGtfs", "bus.zip"},
+                new String[] {"keepGtfs", "extra.zip"}, new String[] {"continuousStopSpacingMeters", "50"}), List.of());
+        assertEquals(200, renamed.statusCode(), renamed.body());
+        assertEquals("Test town, two feeds", city(id).get("name").asText());
+        assertEquals(newKey, city(id).get("networkKey").asText());
+
+        // A feed that cannot be read: the edit fails, the current version stays and the bad file is deleted.
+        Path broken = tempDir.resolve("broken.zip");
+        Files.writeString(broken, "not a zip file");
+        HttpResponse<String> bad = sendForm("PUT", "/networks/" + id, List.of(
+                new String[] {"name", "Test town, two feeds"}, new String[] {"keepGtfs", "bus.zip"},
+                new String[] {"keepGtfs", "extra.zip"}, new String[] {"continuousStopSpacingMeters", "50"}),
+                List.<Object[]>of(new Object[] {"gtfs", broken}));
+        assertEquals(202, bad.statusCode(), bad.body());
+        service.awaitNetworks();
+        JsonNode failed = city(id);
+        assertEquals("READY", failed.get("status").asText());
+        assertEquals(newKey, failed.get("networkKey").asText());
+        assertTrue(failed.get("updateError").asText().contains("previous version"), failed.toString());
+        assertTrue(!Files.exists(folder.resolve("broken.zip")), "the failed edit's file is deleted");
+
+        // Remove the extra feed; keeping no feed at all is refused.
+        assertEquals(400, sendForm("PUT", "/networks/" + id, List.<String[]>of(
+                new String[] {"name", "Test town"}), List.of()).statusCode());
+        HttpResponse<String> removed = sendForm("PUT", "/networks/" + id, List.of(
+                new String[] {"name", "Test town"}, new String[] {"keepGtfs", "bus.zip"},
+                new String[] {"continuousStopSpacingMeters", "50"}), List.of());
+        assertEquals(202, removed.statusCode(), removed.body());
+        service.awaitNetworks();
+        JsonNode one = city(id);
+        assertEquals(List.of("bus.zip"), names(one.get("gtfs")));
+        assertTrue(one.get("updateError") == null, one.toString());
+        assertTrue(!Files.exists(folder.resolve("extra.zip")), "the removed feed's file is deleted");
+
+        // Networks from the configuration file are edited there.
+        assertEquals(403, sendForm("PUT", "/networks/columbus", List.<String[]>of(
+                new String[] {"name", "x"}), List.of()).statusCode());
+    }
+
+    private static JsonNode city (String id) throws Exception {
+        for (JsonNode c : get("/cities")) if (c.get("id").asText().equals(id)) return c;
+        return null;
+    }
+
+    private static List<String> names (JsonNode array) {
+        List<String> names = new java.util.ArrayList<>();
+        array.forEach(n -> names.add(n.asText()));
+        return names;
     }
 
     @Test
@@ -267,6 +346,11 @@ public class EngineServiceTest {
     /** POST a multipart form: text fields as {name, value} and files as {name, Path}. */
     private static HttpResponse<String> postForm (String path, List<String[]> fields, List<Object[]> files)
             throws Exception {
+        return sendForm("POST", path, fields, files);
+    }
+
+    private static HttpResponse<String> sendForm (String method, String path, List<String[]> fields,
+                                                  List<Object[]> files) throws Exception {
         String boundary = "----tfc" + System.nanoTime();
         java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
         for (String[] f : fields) {
@@ -284,7 +368,7 @@ public class EngineServiceTest {
         body.write(("--" + boundary + "--\r\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
         return client.send(HttpRequest.newBuilder(URI.create("http://localhost:" + port + path))
                         .header("Content-Type", "multipart/form-data; boundary=" + boundary)
-                        .POST(HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build(),
+                        .method(method, HttpRequest.BodyPublishers.ofByteArray(body.toByteArray())).build(),
                 HttpResponse.BodyHandlers.ofString());
     }
 

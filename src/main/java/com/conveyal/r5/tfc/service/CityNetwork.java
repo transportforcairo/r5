@@ -58,6 +58,10 @@ public class CityNetwork {
     private volatile List<GtfsFareRulesCalculator.FeedFares> feedFares;
     /** Stops not linked to any street, a sign that the street map does not cover the whole area. */
     private volatile int unlinkedStops;
+    /** A new version of this network being built after an edit; this one is used until it is ready. */
+    volatile CityNetwork update;
+    /** Why the last edit could not be built, if it could not. */
+    volatile String updateError;
     /** Whether the network was added through the interface (and can be removed there) rather than configured. */
     final boolean added;
 
@@ -225,6 +229,7 @@ public class CityNetwork {
     }
 
     public Status status () { return status; }
+    String describeError () { return error; }
     public TransportNetwork network () { return network; }
     public String key () { return key; }
     public Envelope analysisEnvelope () { return analysisEnvelope; }
@@ -245,6 +250,12 @@ public class CityNetwork {
         d.put("networkSettings", config.network);
         d.put("added", added);
         d.put("defaultDate", defaultDate());
+        d.put("configuredDefaultDate", config.defaultDate);
+        d.put("osm", config.osm);
+        d.put("gtfs", config.gtfs);
+        CityNetwork u = update;
+        if (u != null) d.put("update", Map.of("status", u.status(), "name", u.config.name));
+        if (updateError != null) d.put("updateError", updateError);
         List<GtfsFareRulesCalculator.FeedFares> fares = feedFares;
         if (fares != null) {
             d.put("feeds", fares);

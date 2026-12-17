@@ -60,7 +60,8 @@ button.link {
   border-radius: 0;
 }
 button.link.danger { color: #B03A2E; }
-.links { display: flex; justify-content: space-between; gap: 10px; margin-top: 6px; }
+.links { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-top: 6px; }
+.links .link { white-space: nowrap; }
 section > select { margin: 4px 0 4px; }
 section > h2 + p.muted { margin: 0 0 4px; }
 
@@ -113,3 +114,6 @@ dialog input[type=file], dialog input[type=number] {
 
 #fare-coverage p { margin: 4px 0 0; }
 .warning { color: #B06A1E; }
+
+#keep-feeds { border: 1px solid #D8D9D9; border-radius: 4px; padding: 6px 10px; margin: 0 0 10px; }
+#keep-feeds legend { font-size: 13px; padding: 0 4px; }

@@ -77,7 +77,8 @@ async function loadCities (selectId) {
   for (const c of state.cities) {
     const option = document.createElement("option");
     option.value = c.id;
-    const status = c.status === "READY" ? "" : c.status === "FAILED" ? " (failed)" : " (being built…)";
+    const status = c.update ? " (being rebuilt…)"
+      : c.status === "READY" ? "" : c.status === "FAILED" ? " (failed)" : " (being built…)";
     option.textContent = (c.name || c.id) + status;
     select.appendChild(option);
   }
@@ -85,7 +86,7 @@ async function loadCities (selectId) {
   selectCity(select.value);
   // Keep checking while any network is being built or loaded.
   clearTimeout(loadCities.timer);
-  if (state.cities.some((c) => !["READY", "FAILED"].includes(c.status))) {
+  if (state.cities.some((c) => c.update || !["READY", "FAILED"].includes(c.status))) {
     loadCities.timer = setTimeout(() => loadCities(), 5000);
   }
 }
@@ -105,12 +106,16 @@ function selectCity (id) {
   }
   document.querySelectorAll(".currency").forEach((e) => (e.textContent = city.currency || "the fares' currency"));
   $("remove-network").hidden = !city.added;
+  $("edit-network").hidden = !city.added;
   const ready = city.status === "READY";
   $("fare-coverage").innerHTML = ready ? streetCoverage(city) + fareCoverage(city) : "";
   const feeds = Object.keys(city.inputs || {}).join(", ");
   if (ready) {
     $("city-status").textContent = `${city.stops.toLocaleString("en-GB")} stops and hail-and-ride points`
-      + `${feeds ? " from " + feeds : ""}.`;
+      + `${feeds ? " from " + feeds : ""}.`
+      + (city.update ? " Rebuilding with your changes; this version is used until the new one is ready." : "");
+    if (city.updateError) $("fare-coverage").insertAdjacentHTML("afterbegin",
+      `<p class="warning">${escapeHtml(city.updateError)}</p>`);
   } else if (city.status === "FAILED") {
     $("city-status").textContent = "This network could not be built: " + (city.error || "unknown error");
   } else {
@@ -503,21 +508,59 @@ if (!localStorage.getItem("tfc-help-seen")) {
   localStorage.setItem("tfc-help-seen", "1");
 }
 
-$("add-open").addEventListener("click", () => {
+// The add dialog also edits an added network: kept files are listed, and new files are optional.
+function openNetworkDialog (city) {
+  const editing = !!city;
   $("add-form").reset();
+  $("add-form").dataset.editing = editing ? city.id : "";
+  $("add-title").textContent = editing ? "Edit this network" : "Add a network";
+  $("add-intro").hidden = editing;
+  $("edit-intro").hidden = !editing;
+  $("keep-feeds").hidden = !editing;
+  const form = $("add-form").elements;
+  form.osm.required = !editing;
+  form.gtfs.required = !editing;
+  $("osm-label").textContent = editing
+    ? `Street map: keep ${city.osm}, or upload a replacement (.osm.pbf)`
+    : "Street map: OpenStreetMap extract (.osm.pbf) covering the whole area";
+  $("gtfs-label").textContent = editing ? "GTFS feeds to add (.zip), if any"
+    : "Public transport timetables: GTFS feeds (.zip), one or more";
+  $("add-submit").textContent = editing ? "Save and rebuild" : "Upload and build";
+  $("keep-feeds-list").innerHTML = "";
+  if (editing) {
+    form.name.value = city.name || "";
+    form.continuousStopSpacingMeters.value = city.networkSettings?.continuousStopSpacingMeters ?? "";
+    form.defaultDate.value = city.configuredDefaultDate || "";
+    for (const file of city.gtfs || []) {
+      const label = document.createElement("label");
+      label.className = "check";
+      label.innerHTML = `<input type="checkbox" name="keepGtfs" checked> ${escapeHtml(file)}`;
+      label.querySelector("input").value = file;
+      $("keep-feeds-list").appendChild(label);
+    }
+  }
+  $("add-error").hidden = true;
   $("add-error").hidden = true;
   $("add-progress").hidden = true;
   $("add-submit").disabled = false;
   $("add").showModal();
-});
+}
+$("add-open").addEventListener("click", () => openNetworkDialog(null));
+$("edit-network").addEventListener("click", () => { if (state.city?.added) openNetworkDialog(state.city); });
 $("add-cancel").addEventListener("click", () => $("add").close());
 
 // Upload with XMLHttpRequest rather than fetch, to show the upload's progress: street maps can be large.
 $("add-form").addEventListener("submit", (e) => {
   e.preventDefault();
   const form = new FormData($("add-form"));
+  const editing = $("add-form").dataset.editing;
+  if (editing && !form.getAll("keepGtfs").length && !form.getAll("gtfs").some((f) => f.size > 0)) {
+    $("add-error").textContent = "Keep or add at least one GTFS feed.";
+    $("add-error").hidden = false;
+    return;
+  }
   const xhr = new XMLHttpRequest();
-  xhr.open("POST", API + "/networks");
+  xhr.open(editing ? "PUT" : "POST", API + "/networks" + (editing ? "/" + encodeURIComponent(editing) : ""));
   $("add-error").hidden = true;
   $("add-progress").hidden = false;
   $("add-submit").disabled = true;
@@ -530,7 +573,7 @@ $("add-form").addEventListener("submit", (e) => {
   xhr.onload = () => {
     let body = {};
     try { body = JSON.parse(xhr.responseText); } catch (_) { /* not JSON */ }
-    if (xhr.status === 201) {
+    if (xhr.status === 201 || xhr.status === 202 || (editing && xhr.status === 200)) {
       $("add").close();
       loadCities(body.id);
     } else {
