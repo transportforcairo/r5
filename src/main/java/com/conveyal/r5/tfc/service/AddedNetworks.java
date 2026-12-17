@@ -101,19 +101,10 @@ final class AddedNetworks {
         CityConfig c = new CityConfig();
         c.id = uniqueId(name, idsInUse);
         c.name = name.trim();
-        c.notes = blankToNull(text(req, "notes"));
         String date = blankToNull(text(req, "defaultDate"));
         if (date != null) {
             LocalDate.parse(date);
             c.defaultDate = date;
-        }
-        String currency = blankToNull(text(req, "currency"));
-        if (currency != null) c.fares.currency = currency.trim().toUpperCase(Locale.ROOT);
-        String fare = blankToNull(text(req, "defaultFare"));
-        if (fare != null) {
-            double f = Double.parseDouble(fare);
-            if (f < 0) throw new IllegalArgumentException("The default fare must not be negative.");
-            c.fares.defaultFare = f;
         }
         String spacing = blankToNull(text(req, "continuousStopSpacingMeters"));
         if (spacing != null) {

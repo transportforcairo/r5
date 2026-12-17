@@ -84,7 +84,7 @@ public class RouteExplainer {
         p.egressModes = EnumSet.of(LegMode.WALK);
         p.directModes = EnumSet.of(LegMode.WALK);
         p.maxFare = r.maxFare == null ? NO_LIMIT : r.maxFare;
-        InRoutingFareCalculator calculator = IsochroneComputer.calculator(city.config.fares);
+        InRoutingFareCalculator calculator = IsochroneComputer.calculator();
         calculator.transitLayer = transit;
         p.inRoutingFareCalculator = calculator;
 
@@ -135,7 +135,7 @@ public class RouteExplainer {
         Map<String, Object> provenance = new LinkedHashMap<>();
         provenance.put("r5Commit", SoftwareVersion.instance.commit);
         provenance.put("networkKey", city.key());
-        provenance.put("fareSettings", city.config.fares);
+        provenance.put("fares", IsochroneComputer.FARES);
         response.put("provenance", provenance);
         return response;
     }

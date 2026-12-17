@@ -28,7 +28,7 @@ import java.util.concurrent.locks.ReentrantLock;
  *     <li>POST /routes: the route options between two places, with their legs, travel times and fares (see
  *     {@link RoutesRequest});</li>
  *     <li>POST /networks: add a network from an uploaded OSM extract and GTFS feeds (multipart form: name, osm, gtfs
- *     (one or more), and optionally currency, defaultFare, continuousStopSpacingMeters, defaultDate, notes);</li>
+ *     (one or more), and optionally continuousStopSpacingMeters and defaultDate);</li>
  *     <li>DELETE /networks/:id: remove a network added that way, with its files.</li>
  * </ul>
  * "City" in the request fields and in /cities means one of these networks.

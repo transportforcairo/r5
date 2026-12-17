@@ -110,3 +110,6 @@ dialog input[type=file], dialog input[type=number] {
 .buttons button.secondary { margin-top: 0; }
 
 [hidden] { display: none !important; }
+
+#fare-coverage p { margin: 4px 0 0; }
+.warning { color: #B06A1E; }

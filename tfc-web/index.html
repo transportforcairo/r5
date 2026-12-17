@@ -17,7 +17,7 @@
       <h1>Fare-aware accessibility</h1>
       <button id="help-open" class="link">How to use</button>
     </div>
-    <p class="subtitle">Where can you get to, in how long, for how much? · Proof of concept</p>
+    <p class="subtitle">Where can you get to, in how long, for how much?</p>
   </header>
 
   <section>
@@ -25,6 +25,7 @@
     <p class="muted">The street map and public transport timetables (GTFS feeds) used for the calculation.</p>
     <select id="city" aria-label="Network"></select>
     <div id="city-status" class="muted"></div>
+    <div id="fare-coverage" class="muted"></div>
     <div class="links">
       <button id="add-open" class="link">Add a network from your own files</button>
       <button id="remove-network" class="link danger" hidden>Remove this network</button>
@@ -56,8 +57,8 @@
 
   <section>
     <h2>Fare budgets</h2>
-    <label>Budgets in <span class="currency">EGP</span>, separated by commas
-      <input id="budgets" type="text" value="10, 15, 20, 30">
+    <label>Budgets in <span class="currency">the fares' currency</span>, separated by commas
+      <input id="budgets" type="text" value="">
     </label>
     <label class="check"><input id="no-limit" type="checkbox"> Also show trips with no fare limit</label>
     <p class="muted">No fare limit roughly doubles the calculation time, as no journey can be ruled out on price.
@@ -113,12 +114,13 @@
   <p>The tool shows where people can travel by public transport and on foot from one place, within a time limit and
     a fare budget, using the timetables and fares in the network's GTFS feeds.</p>
   <ol>
-    <li><strong>Choose a network.</strong> A network is a street map and the public transport timetables for one
-      area. Greater Cairo is set up already; you can add another from your own files.</li>
+    <li><strong>Choose a network.</strong> A network is a street map and the public transport timetables (GTFS feeds)
+      for one area. Pick one that is set up already, or add one from your own files.</li>
     <li><strong>Set the trip.</strong> Choose the date and the departure window. The tool tries several departure
       times in the window and reports the typical (median) travel time, so waiting for a bus counts.</li>
     <li><strong>Set fare budgets.</strong> Each budget gives its own map: the areas reachable without spending more
-      than that on fares for the whole trip.</li>
+      than that on fares for the whole trip. Fares come from the feeds' own fare rules; rides on routes without a
+      fare count as free, and the panel says which feeds that affects.</li>
     <li><strong>Click the map</strong> to choose the starting point. The calculation takes a few seconds.</li>
     <li><strong>Explore the result.</strong> Move the sliders to change the travel time and the budget shown. Darker
       orange is reachable on the selected budget; lighter shading shows the other budgets. Hover over the map to
@@ -128,8 +130,7 @@
       blue pin or switch the click mode at the top of the map.</li>
     <li><strong>Save the result</strong> as GeoJSON for QGIS or a report.</li>
   </ol>
-  <p class="muted">Results are only as good as the feeds: check the notes under the controls for placeholder fares and
-    other limits of the selected network.</p>
+  <p class="muted">Results are only as good as the feeds: check under the network which routes have fares.</p>
   <form method="dialog"><button>Start</button></form>
 </dialog>
 
@@ -137,27 +138,21 @@
   <form id="add-form">
     <h2>Add a network</h2>
     <p class="muted">Upload a street map and one or more GTFS feeds. The network is built on this computer, which
-      takes from under a minute for a town to about three minutes for Greater Cairo. It is kept for later visits.</p>
-    <label>Name <input name="name" type="text" required placeholder="Alexandria, 2026 survey"></label>
+      takes from under a minute for a town to a few minutes for a large city. It is kept for later visits. Fares
+      come from the feeds' fare rules (fare_attributes.txt and fare_rules.txt).</p>
+    <label>Name <input name="name" type="text" required placeholder="City or region, and the feeds' date"></label>
     <label>Street map: OpenStreetMap extract (.osm.pbf) covering the whole area
       <input name="osm" type="file" accept=".pbf" required></label>
     <label>Public transport timetables: GTFS feeds (.zip), one or more
       <input name="gtfs" type="file" accept=".zip" multiple required></label>
-    <div class="row">
-      <label>Currency <input name="currency" type="text" value="EGP" maxlength="3"></label>
-      <label>Fare per ride without GTFS fares <input name="defaultFare" type="number" min="0" step="0.5"
-        placeholder="free"></label>
-    </div>
     <div class="row">
       <label>Hail-and-ride points every (m) <input name="continuousStopSpacingMeters" type="number" min="20"
         max="2000" step="10" placeholder="off"></label>
       <label>Default date <input name="defaultDate" type="date"></label>
     </div>
     <p class="muted">Hail-and-ride points let riders board and alight between stops where the feed allows it
-      (continuous pick-up and drop-off); 100 m suits Cairo. Without a default date, the date with the most services
-      in the feeds is used.</p>
-    <label>Notes shown with every result <input name="notes" type="text"
-      placeholder="Microbus fares are estimates from the 2026 survey."></label>
+      (continuous pick-up and drop-off); 100 m is a good start. Without a default date, the date with the most
+      services in the feeds is used.</p>
     <div id="add-progress" hidden>
       <div class="bar"><div class="fill"></div></div>
       <div id="add-progress-text" class="muted"></div>

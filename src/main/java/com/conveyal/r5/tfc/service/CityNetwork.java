@@ -2,6 +2,7 @@ package com.conveyal.r5.tfc.service;
 
 import com.conveyal.gtfs.model.Service;
 import com.conveyal.r5.SoftwareVersion;
+import com.conveyal.r5.analyst.fare.GtfsFareRulesCalculator;
 import com.conveyal.r5.kryo.KryoNetworkSerializer;
 import com.conveyal.r5.tfc.service.ServiceConfig.CityConfig;
 import com.conveyal.r5.transit.TransportNetwork;
@@ -54,6 +55,7 @@ public class CityNetwork {
     private volatile Envelope analysisEnvelope;
     private volatile String builtByCommit;
     private volatile String suggestedDate;
+    private volatile List<GtfsFareRulesCalculator.FeedFares> feedFares;
     /** Whether the network was added through the interface (and can be removed there) rather than configured. */
     final boolean added;
 
@@ -108,6 +110,7 @@ public class CityNetwork {
             }
             analysisEnvelope = analysisEnvelope(loaded);
             if (config.defaultDate == null) suggestedDate = busiestDate(loaded);
+            feedFares = GtfsFareRulesCalculator.faresByFeed(loaded.transitLayer);
             Path builtBy = builtByFile(cached);
             builtByCommit = Files.exists(builtBy) ? Files.readString(builtBy).trim() : null;
             network = loaded;
@@ -226,7 +229,6 @@ public class CityNetwork {
         Map<String, Object> d = new LinkedHashMap<>();
         d.put("id", config.id);
         d.put("name", config.name);
-        d.put("notes", config.notes);
         d.put("status", status);
         if (error != null) d.put("error", error);
         d.put("networkKey", key);
@@ -235,8 +237,16 @@ public class CityNetwork {
         d.put("networkSettings", config.network);
         d.put("added", added);
         d.put("defaultDate", defaultDate());
-        d.put("currency", config.fares.currency);
-        d.put("fareUnitsPerCurrencyUnit", config.fares.fareUnitsPerCurrencyUnit);
+        List<GtfsFareRulesCalculator.FeedFares> fares = feedFares;
+        if (fares != null) {
+            d.put("feeds", fares);
+            java.util.Set<String> currencies = new java.util.TreeSet<>();
+            for (GtfsFareRulesCalculator.FeedFares f : fares) currencies.addAll(f.currencies);
+            // One currency for display; null if the feeds have no fares or disagree (then shown as plain numbers).
+            d.put("currency", currencies.size() == 1 ? currencies.iterator().next() : null);
+            d.put("currencies", currencies);
+        }
+        d.put("fareUnitsPerCurrencyUnit", 100);
         TransportNetwork n = network;
         if (n != null) {
             d.put("stops", n.transitLayer.getStopCount());

@@ -78,6 +78,59 @@ public class GtfsFareRulesCalculator extends InRoutingFareCalculator {
     /** Indexes of the transit layer's fares, built on first use. */
     private transient volatile FareIndex index;
 
+    /** How many routes a feed has, how many some GTFS fare could apply to, and the currencies of its fares. */
+    public static final class FeedFares {
+        public final String feedId;
+        public int routes;
+        public int routesWithFares;
+        public final Set<String> currencies = new TreeSet<>();
+        /** The lowest and highest fare prices in the feed, in currency units; null if it has no fares. */
+        public Double lowestPrice;
+        public Double highestPrice;
+
+        FeedFares (String feedId) {
+            this.feedId = feedId;
+        }
+    }
+
+    /**
+     * For each feed of the network, its routes and how many of them some GTFS fare could apply to (a fare naming the
+     * route or naming no route, from the same feed). Rides on the other routes cost nothing in fare-aware routing.
+     */
+    public static List<FeedFares> faresByFeed (TransitLayer transitLayer) {
+        FareIndex index = new FareIndex(transitLayer.fares, 100);
+        Map<String, FeedFares> byFeed = new java.util.TreeMap<>();
+        Set<String> seen = new HashSet<>();
+        for (TripPattern pattern : transitLayer.tripPatterns) {
+            int colon = pattern.routeId == null ? -1 : pattern.routeId.indexOf(':');
+            String feedId = colon < 0 ? "" : pattern.routeId.substring(0, colon);
+            RouteInfo route = transitLayer.routes.get(pattern.routeIndex);
+            if (!seen.add(feedId + ":" + route.route_id)) continue;
+            FeedFares f = byFeed.computeIfAbsent(feedId, FeedFares::new);
+            f.routes++;
+            Integer feedCode = index.feedCodes.get(feedId);
+            for (FareInfo fare : index.faresForRoute(route.route_id)) {
+                // As in FareInfo.coversRide: a fare applies to rides of its own feed only.
+                if (fare.feedCode < 0 || (feedCode != null && fare.feedCode == feedCode)) {
+                    f.routesWithFares++;
+                    break;
+                }
+            }
+        }
+        if (transitLayer.fares != null) {
+            for (Fare fare : transitLayer.fares.values()) {
+                FareAttribute a = fare.fare_attribute;
+                if (a == null) continue;
+                FeedFares f = byFeed.get(a.feed_id == null ? "" : a.feed_id);
+                if (f == null) continue;
+                if (a.currency_type != null) f.currencies.add(a.currency_type.trim().toUpperCase(java.util.Locale.ROOT));
+                f.lowestPrice = f.lowestPrice == null ? a.price : Math.min(f.lowestPrice, a.price);
+                f.highestPrice = f.highestPrice == null ? a.price : Math.max(f.highestPrice, a.price);
+            }
+        }
+        return new ArrayList<>(byFeed.values());
+    }
+
     @Override
     public String getType () {
         return "gtfs";

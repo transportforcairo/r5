@@ -9,7 +9,6 @@ import com.conveyal.r5.analyst.decay.StepDecayFunction;
 import com.conveyal.r5.analyst.fare.GtfsFareRulesCalculator;
 import com.conveyal.r5.api.util.LegMode;
 import com.conveyal.r5.api.util.TransitModes;
-import com.conveyal.r5.tfc.service.ServiceConfig.FareConfig;
 import com.conveyal.r5.transit.TransportNetwork;
 
 import java.time.LocalDate;
@@ -104,7 +103,7 @@ public class IsochroneComputer {
             OneOriginResult result = new TravelTimeComputer(task, network).computeTravelTimes();
             results.add(resultEntry(null, result));
         } else {
-            task.inRoutingFareCalculator = calculator(city.config.fares);
+            task.inRoutingFareCalculator = calculator();
             int[] caps = r.fareCaps.stream().mapToInt(Integer::intValue).toArray();
             task.maxFare = r.fareCaps.stream().mapToInt(Integer::intValue).max().getAsInt();
             OneOriginResult[] perCap = new TravelTimeComputer(task, network).computeTravelTimesForFareCaps(caps);
@@ -122,17 +121,20 @@ public class IsochroneComputer {
         provenance.put("r5Version", SoftwareVersion.instance.version);
         provenance.put("r5Commit", SoftwareVersion.instance.commit);
         provenance.put("networkKey", city.key());
-        provenance.put("fareSettings", r.fareCaps.isEmpty() ? null : city.config.fares);
+        provenance.put("fares", r.fareCaps.isEmpty() ? null : FARES);
         provenance.put("router", r.fareCaps.isEmpty() ? "time-only (RAPTOR)" : "fare-aware (McRAPTOR)");
         response.put("provenance", provenance);
         return response;
     }
 
-    static GtfsFareRulesCalculator calculator (FareConfig fares) {
+    /** How fares are found, as given in every result's provenance. */
+    static final String FARES = "GTFS fare rules of each feed (fare_attributes.txt, fare_rules.txt); rides no fare "
+            + "applies to cost nothing; prices in hundredths of the currency unit";
+
+    /** Fares from the feeds' GTFS fare rules only, in hundredths of the currency unit. */
+    static GtfsFareRulesCalculator calculator () {
         GtfsFareRulesCalculator calculator = new GtfsFareRulesCalculator();
-        calculator.fareUnitsPerCurrencyUnit = fares.fareUnitsPerCurrencyUnit;
-        calculator.defaultFareByAgency.putAll(fares.defaultFareByAgency);
-        calculator.defaultFare = fares.defaultFare;
+        calculator.fareUnitsPerCurrencyUnit = 100;
         return calculator;
     }
 

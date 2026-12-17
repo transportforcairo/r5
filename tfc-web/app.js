@@ -15,7 +15,7 @@ const state = {
 const map = new maplibregl.Map({
   container: "map",
   style: "https://basemaps.cartocdn.com/gl/positron-gl-style/style.json",
-  center: [31.24, 30.04], zoom: 10.5,
+  center: [0, 20], zoom: 1.5,
 });
 map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
 map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-right");
@@ -98,12 +98,15 @@ function selectCity (id) {
   if (changed) {
     $("date").value = city.defaultDate || "";
     clearResult();
+    suggestBudgets(city);
   } else if (!$("date").value && city.defaultDate) {
     $("date").value = city.defaultDate;            // known once a new network is built
+    suggestBudgets(city);
   }
-  document.querySelectorAll(".currency").forEach((e) => (e.textContent = city.currency));
+  document.querySelectorAll(".currency").forEach((e) => (e.textContent = city.currency || "the fares' currency"));
   $("remove-network").hidden = !city.added;
   const ready = city.status === "READY";
+  $("fare-coverage").innerHTML = ready ? fareCoverage(city) : "";
   const feeds = Object.keys(city.inputs || {}).join(", ");
   if (ready) {
     $("city-status").textContent = `${city.stops.toLocaleString("en-GB")} stops and hail-and-ride points`
@@ -144,16 +147,9 @@ function clearResult () {
 
 function aboutText (city, provenance) {
   const lines = [];
-  if (city.notes) lines.push(`<strong>Note:</strong> ${escapeHtml(city.notes)}`);
   lines.push(`Network ${city.networkKey}, built by R5 ${short(city.networkBuiltByCommit)}.`);
   if (provenance) {
     lines.push(`Last result: ${provenance.router}, R5 ${short(provenance.r5Commit)}.`);
-    const f = provenance.fareSettings;
-    if (f) {
-      const defaults = Object.entries(f.defaultFareByAgency || {}).map(([a, v]) => `${a} ${money(v * 100)}`);
-      if (f.defaultFare != null) defaults.push(`other routes ${money(f.defaultFare * 100)}`);
-      if (defaults.length) lines.push(`Rides without a GTFS fare cost: ${defaults.join(", ")}.`);
-    }
   }
   lines.push("Basemap © OpenStreetMap contributors © CARTO. Routing: R5 by Conveyal, extended by TfC.");
   return lines.map((l) => `<p>${l}</p>`).join("");
@@ -565,16 +561,38 @@ $("remove-network").addEventListener("click", async () => {
 
 // ---------------------------------------------------------------- helpers
 
+// Budgets of one to four times the cheapest fare in the network's feeds; none (time-only) if it has no fares.
+function suggestBudgets (city) {
+  const lowest = Math.min(...(city.feeds || []).filter((f) => f.lowestPrice > 0).map((f) => f.lowestPrice));
+  if (!city.feeds) return;                                  // not built yet: keep what is there
+  $("budgets").value = Number.isFinite(lowest)
+    ? [1, 2, 3, 4].map((k) => +(k * lowest).toFixed(2)).join(", ") : "";
+}
+
+// Which feeds' routes have GTFS fares; rides on the others count as free, which users need to know.
+function fareCoverage (city) {
+  if (!city.feeds) return "";
+  return city.feeds.map((f) => {
+    const name = escapeHtml(f.feedId || "feed");
+    if (f.routes === 0) return "";
+    if (f.routesWithFares === f.routes) return `<p>Fares: all ${f.routes} routes of ${name} have fares.</p>`;
+    const none = f.routesWithFares === 0;
+    return `<p class="warning">${none ? `${name} has no fares` : `${f.routes - f.routesWithFares} of ${f.routes}`
+      + ` routes of ${name} have no fare`}: their rides count as free.</p>`;
+  }).join("");
+}
+
 function capLabel (cap) {
   if (cap == null) return "Any fare (time only)";
   if (cap >= NO_LIMIT) return "No fare limit";
   return money(cap);
 }
 function money (minorUnits) {
-  const currency = state.city?.currency || "EGP";
+  const currency = state.city?.currency;
   const units = state.city?.fareUnitsPerCurrencyUnit || 100;
   const value = minorUnits / units;
-  return `${currency} ${Number.isInteger(value) ? value : value.toFixed(2)}`;
+  const number = Number.isInteger(value) ? value : value.toFixed(2);
+  return currency ? `${currency} ${number}` : `${number}`;
 }
 function short (commit) { return commit ? commit.slice(0, 8) : "unknown"; }
 function escapeHtml (s) { return s.replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c])); }

@@ -60,8 +60,7 @@ public class EngineServiceTest {
                     "osm": "columbus.osm.pbf",
                     "gtfs": ["bus.zip"],
                     "network": { "continuousStopSpacingMeters": 50 },
-                    "defaultDate": "2026-06-03",
-                    "fares": { "currency": "USD", "defaultFare": 2.0 }
+                    "defaultDate": "2026-06-03"
                   }]
                 }
                 """.formatted(port);
@@ -96,6 +95,11 @@ public class EngineServiceTest {
         assertEquals("columbus", city.get("id").asText());
         assertTrue(city.get("stops").asInt() > 0);
         assertEquals(16, city.get("networkKey").asText().length());
+        // Fares come from the feed: its one route has a fare, in US dollars.
+        assertEquals("USD", city.get("currency").asText());
+        JsonNode feed = city.get("feeds").get(0);
+        assertEquals(1, feed.get("routes").asInt());
+        assertEquals(1, feed.get("routesWithFares").asInt());
     }
 
     @Test
@@ -150,7 +154,7 @@ public class EngineServiceTest {
             for (JsonNode leg : option.get("legs")) if (leg.get("type").asText().equals("ride")) bus = option;
         }
         assertTrue(bus != null, "a bus option: " + response.body());
-        assertEquals(200, bus.get("lowestFare").asInt(), "one ride at the USD 2 default fare");
+        assertEquals(200, bus.get("lowestFare").asInt(), "one ride at the USD 2 GTFS fare");
         JsonNode ride = null;
         for (JsonNode leg : bus.get("legs")) if (leg.get("type").asText().equals("ride")) ride = leg;
         assertTrue(ride.get("alight").get("onStreet").asBoolean(), "alights on the street, mid-hop: " + ride);
@@ -177,8 +181,6 @@ public class EngineServiceTest {
         // No default date is given, so the busiest date in the feed is used.
         HttpResponse<String> added = postForm("/networks", List.of(
                 new String[] {"name", "Test town (uploaded)"},
-                new String[] {"currency", "usd"},
-                new String[] {"defaultFare", "1.5"},
                 new String[] {"continuousStopSpacingMeters", "50"}),
                 List.of(new Object[] {"osm", tempDir.resolve("columbus.osm.pbf")},
                         new Object[] {"gtfs", tempDir.resolve("bus.zip")}));
@@ -302,6 +304,14 @@ public class EngineServiceTest {
                 Files.copy(file.toPath(), zip);
                 zip.closeEntry();
             }
+            // A flat GTFS fare of USD 2 on the feed's one route.
+            zip.putNextEntry(new ZipEntry("fare_attributes.txt"));
+            zip.write("fare_id,price,currency_type,payment_method,transfers,transfer_duration\nF1,2.00,USD,0,0,\n"
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            zip.closeEntry();
+            zip.putNextEntry(new ZipEntry("fare_rules.txt"));
+            zip.write("fare_id,route_id\nF1,R\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            zip.closeEntry();
         }
     }
 }
