@@ -375,7 +375,7 @@ public class McRaptorSuboptimalPathProfileRouter {
                     int departureAtBoarding = departureAt(sched, boardStopPosition, boardHopFraction);
                     int arrival, boardTime;
 
-                    // we know we have no mixed schedule/frequency patterns, see check on boarding
+                    // a pattern may mix scheduled and frequency-based trips, so check the trip boarded
                     if (sched.headwaySeconds != null) {
                         int travelTimeToStop = sched.arrivals[stopPositionInPattern] - departureAtBoarding;
                         boardTime = boardTimeForFrequencyTrips.get(state);
@@ -403,17 +403,17 @@ public class McRaptorSuboptimalPathProfileRouter {
                         // Circle Line in the vicinity of Paddington).
                         // if (prevPattern == patIdx) continue;
 
-                        if (pattern.hasFrequencies && pattern.hasSchedules) {
-                            throw new IllegalStateException("McRAPTOR router does not support frequencies and schedules in the same trip pattern!");
-                        }
-
-                        // find a trip, if we can
+                        // Find the earliest trip we can board, scheduled or frequency-based. A pattern may have
+                        // both kinds of trip.
+                        int bestTrip = -1;
+                        int bestDeparture = Integer.MAX_VALUE;
+                        boolean bestIsFrequency = false;
                         int currentTrip = -1; // first increment lands at zero
-
 
                         if (pattern.hasSchedules) {
                             for (TripSchedule tripSchedule : pattern.tripSchedules) {
                                 currentTrip++;
+                                if (tripSchedule.headwaySeconds != null) continue; // frequency-based, handled below
                                 //Skips trips which don't run on wanted date
                                 if (!servicesActive.get(tripSchedule.serviceCode) ||
                                     //Skip trips that can't be used with wheelchairs when wheelchair trip is requested
@@ -424,9 +424,8 @@ public class McRaptorSuboptimalPathProfileRouter {
                                 int departure = tripSchedule.departures[stopPositionInPattern];
                                 if (departure > state.time + BOARD_SLACK) {
                                     // boarding is possible here
-                                    states.add(state);
-                                    tripIndicesInPattern.put(state, currentTrip);
-                                    boardStopPositionInPattern.put(state, stopPositionInPattern);
+                                    bestTrip = currentTrip;
+                                    bestDeparture = departure;
 
                                     // we found the best trip we can board at this stop based on travel time (we know this because trips
                                     // are sorted by departure time from first stop), break loop regardless of whether
@@ -449,9 +448,15 @@ public class McRaptorSuboptimalPathProfileRouter {
                                     break;
                                 }
                             }
-                        } else if (pattern.hasFrequencies) {
+                        }
+                        if (pattern.hasFrequencies) {
+                            // Consider every frequency-based trip and every frequency entry, keeping the earliest
+                            // departure. Each state is added once, as later entries would otherwise overwrite the
+                            // boarding time and trip recorded for it.
+                            currentTrip = -1;
                             for (TripSchedule tripSchedule : pattern.tripSchedules) {
                                 currentTrip++;
+                                if (tripSchedule.headwaySeconds == null) continue; // scheduled, handled above
                                 if (!servicesActive.get(tripSchedule.serviceCode) ||
                                     //Skip trips that can't be used with wheelchairs when wheelchair trip is requested
                                     (request.wheelchair && !tripSchedule.getFlag(TripFlag.WHEELCHAIR))) {
@@ -479,12 +484,19 @@ public class McRaptorSuboptimalPathProfileRouter {
                                     // on end time may not actually occur
                                     if (departure > latestDeparture) continue;
 
-                                    states.add(state);
-                                    tripIndicesInPattern.put(state, currentTrip);
-                                    boardTimeForFrequencyTrips.put(state, departure);
-                                    boardStopPositionInPattern.put(state, stopPositionInPattern);
+                                    if (departure < bestDeparture) {
+                                        bestDeparture = departure;
+                                        bestTrip = currentTrip;
+                                        bestIsFrequency = true;
+                                    }
                                 }
                             }
+                        }
+                        if (bestTrip >= 0) {
+                            states.add(state);
+                            tripIndicesInPattern.put(state, bestTrip);
+                            if (bestIsFrequency) boardTimeForFrequencyTrips.put(state, bestDeparture);
+                            boardStopPositionInPattern.put(state, stopPositionInPattern);
                         }
                     }
                 }
