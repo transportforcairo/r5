@@ -24,7 +24,9 @@ import java.util.concurrent.locks.ReentrantLock;
  *     <li>GET /health: service status, R5 version and the state of each city's network;</li>
  *     <li>GET /cities: the configured cities, their networks, default dates and fare settings;</li>
  *     <li>POST /isochrone: travel times from one origin to every grid cell, per fare cap (see
- *     {@link IsochroneRequest}).</li>
+ *     {@link IsochroneRequest});</li>
+ *     <li>POST /routes: the route options between two places, with their legs, travel times and fares (see
+ *     {@link RoutesRequest}).</li>
  * </ul>
  * Networks are built or loaded in the background when the service starts; requests for a city whose network is not
  * ready get HTTP 503. One routing request runs at a time (each already uses every processor core); others wait.
@@ -87,6 +89,7 @@ public class EngineService {
         http.get("/health", (req, res) -> json(res, health()));
         http.get("/cities", (req, res) -> json(res, cities.values().stream().map(CityNetwork::describe).toList()));
         http.post("/isochrone", this::isochrone);
+        http.post("/routes", this::routes);
         http.exception(IllegalArgumentException.class, (e, req, res) -> error(res, 400, e.getMessage()));
         http.exception(Exception.class, (e, req, res) -> {
             LOG.error("Request failed", e);
@@ -136,24 +139,57 @@ public class EngineService {
     }
 
     private Object isochrone (Request req, Response res) throws Exception {
-        IsochroneRequest r;
+        IsochroneRequest r = read(req, IsochroneRequest.class);
+        CityNetwork city = readyCity(r.city, res);
+        if (city == null) return res.body();
+        r.city = city.config.id;
+        IsochroneComputer.validate(r, city);
+        return cached(req, res, "isochrone", city, r, () -> {
+            LOG.info("Isochrone from {}, {} in {}, caps {}, {} samples", r.lat, r.lon, r.city, r.fareCaps, r.samples);
+            return IsochroneComputer.compute(r, city);
+        });
+    }
+
+    private Object routes (Request req, Response res) throws Exception {
+        RoutesRequest r = read(req, RoutesRequest.class);
+        CityNetwork city = readyCity(r.city, res);
+        if (city == null) return res.body();
+        r.city = city.config.id;
+        RouteExplainer.validate(r, city);
+        return cached(req, res, "routes", city, r, () -> {
+            LOG.info("Routes from {}, {} to {}, {} in {}, fare limit {}", r.fromLat, r.fromLon, r.toLat, r.toLon,
+                    r.city, r.maxFare);
+            return RouteExplainer.explain(r, city);
+        });
+    }
+
+    private static <T> T read (Request req, Class<T> type) {
         try {
-            r = JsonUtilities.lenientObjectMapper.readValue(req.body(), IsochroneRequest.class);
+            return JsonUtilities.lenientObjectMapper.readValue(req.body(), type);
         } catch (Exception e) {
             throw new IllegalArgumentException("Could not read the request: " + e.getMessage());
         }
-        if (r.city == null) {
-            if (cities.size() == 1) r.city = cities.keySet().iterator().next();
+    }
+
+    /** The city named, or the only one; null after writing a 503 response if its network is not ready. */
+    private CityNetwork readyCity (String id, Response res) {
+        if (id == null) {
+            if (cities.size() == 1) id = cities.keySet().iterator().next();
             else throw new IllegalArgumentException("Give the city.");
         }
-        CityNetwork city = cities.get(r.city);
-        if (city == null) throw new IllegalArgumentException("Unknown city " + r.city);
+        CityNetwork city = cities.get(id);
+        if (city == null) throw new IllegalArgumentException("Unknown city " + id);
         if (city.status() != CityNetwork.Status.READY) {
-            return error(res, 503, "The " + r.city + " network is " + city.status().name().toLowerCase()
-                    + "; try again shortly.");
+            error(res, 503, "The " + id + " network is " + city.status().name().toLowerCase() + "; try again shortly.");
+            return null;
         }
-        IsochroneComputer.validate(r, city);
-        String key = city.key() + JSON.writeValueAsString(r);
+        return city;
+    }
+
+    /** Answer from memory if the same request was answered before; otherwise compute, one request at a time. */
+    private Object cached (Request req, Response res, String kind, CityNetwork city, Object request,
+                           java.util.function.Supplier<Object> compute) throws Exception {
+        String key = kind + city.key() + JSON.writeValueAsString(request);
         String body;
         synchronized (resultCache) {
             body = resultCache.get(key);
@@ -165,9 +201,7 @@ public class EngineService {
                     body = resultCache.get(key);
                 }
                 if (body == null) {
-                    LOG.info("Isochrone from {}, {} in {}, caps {}, {} samples", r.lat, r.lon, r.city, r.fareCaps,
-                            r.samples);
-                    body = JSON.writeValueAsString(IsochroneComputer.compute(r, city));
+                    body = JSON.writeValueAsString(compute.get());
                     synchronized (resultCache) {
                         resultCache.put(key, body);
                     }

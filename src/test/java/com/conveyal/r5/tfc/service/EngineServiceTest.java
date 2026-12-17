@@ -133,6 +133,43 @@ public class EngineServiceTest {
     }
 
     @Test
+    void routesExplainTheBusRideWithItsFare () throws Exception {
+        // From the start of the street to a point on the continuous-stopping hop near stop C, where riders can get off,
+        // just before the 08:00 bus leaves stop A.
+        HttpResponse<String> response = post("/routes", """
+                {"fromLat": %f, "fromLon": %f, "toLat": %f, "toLon": -83.008, "fromTime": "07:54", "toTime": "07:57",
+                 "maxTripMinutes": 45, "samples": 5}
+                """.formatted(ORIGIN_LAT, ORIGIN_LON, ORIGIN_LAT));
+        assertEquals(200, response.statusCode(), response.body());
+        JsonNode result = JsonUtilities.objectMapper.readTree(response.body());
+        assertEquals(5, result.get("departuresSampled").asInt());
+        JsonNode bus = null;
+        for (JsonNode option : result.get("options")) {
+            for (JsonNode leg : option.get("legs")) if (leg.get("type").asText().equals("ride")) bus = option;
+        }
+        assertTrue(bus != null, "a bus option: " + response.body());
+        assertEquals(200, bus.get("lowestFare").asInt(), "one ride at the USD 2 default fare");
+        JsonNode ride = null;
+        for (JsonNode leg : bus.get("legs")) if (leg.get("type").asText().equals("ride")) ride = leg;
+        assertTrue(ride.get("alight").get("onStreet").asBoolean(), "alights on the street, mid-hop: " + ride);
+        assertTrue(ride.get("geometry").size() >= 2);
+        // Walking all the way is slower; any option kept after it must be cheaper, and none is.
+        int busSeconds = bus.get("medianSeconds").asInt();
+        Integer walk = result.get("walkOnlySeconds").isNull() ? null : result.get("walkOnlySeconds").asInt();
+        assertTrue(walk == null || walk > busSeconds, "the bus is faster than walking");
+
+        // With a fare limit below the bus fare, only walking remains.
+        HttpResponse<String> cheap = post("/routes", """
+                {"fromLat": %f, "fromLon": %f, "toLat": %f, "toLon": -83.008, "fromTime": "07:54", "toTime": "07:57",
+                 "maxTripMinutes": 45, "samples": 5, "maxFare": 100}
+                """.formatted(ORIGIN_LAT, ORIGIN_LON, ORIGIN_LAT));
+        assertEquals(200, cheap.statusCode(), cheap.body());
+        for (JsonNode option : JsonUtilities.objectMapper.readTree(cheap.body()).get("options")) {
+            assertEquals(0, option.get("lowestFare").asInt(), cheap.body());
+        }
+    }
+
+    @Test
     void badRequestsGetClearErrors () throws Exception {
         HttpResponse<String> outside = post("/isochrone", "{\"lat\": 30.0, \"lon\": 31.2}");
         assertEquals(400, outside.statusCode());

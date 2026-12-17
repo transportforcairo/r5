@@ -58,6 +58,12 @@ public class IsochroneComputer {
         }
     }
 
+    /** Seconds after midnight as HH:MM. */
+    static String clock (int secondsAfterMidnight) {
+        int minutes = (secondsAfterMidnight + 30) / 60;
+        return String.format("%02d:%02d", minutes / 60, minutes % 60);
+    }
+
     static int seconds (String hhmm) {
         try {
             return LocalTime.parse(hhmm).toSecondOfDay();
