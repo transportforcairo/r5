@@ -24,4 +24,13 @@ public interface DominatingList {
 
     /** get non-dominated states at this location */
     Collection<McRaptorSuboptimalPathProfileRouter.McRaptorState> getNonDominatedStates ();
+
+    /**
+     * Whether a state in this list dominates any state that would continue the given state and arrive here at the
+     * given time, whatever that state's other criteria turn out to be. Lets the router skip creating such states.
+     * The default, false, is always correct.
+     */
+    default boolean dominatesEveryContinuationOf (int time, McRaptorSuboptimalPathProfileRouter.McRaptorState back) {
+        return false;
+    }
 }

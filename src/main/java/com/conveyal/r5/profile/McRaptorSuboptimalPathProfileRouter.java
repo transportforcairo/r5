@@ -590,28 +590,56 @@ public class McRaptorSuboptimalPathProfileRouter {
         double[] fractions = pattern.hopPointFractions[hop];
         boolean dropOff = pattern.continuousDropOffOnHop(hop);
         boolean pickUp = pattern.continuousPickupOnHop(hop);
+        // What each riding state boarded, looked up once per hop rather than at every hop point. States boarding at
+        // a hop point are appended to states and looked up before the next hop point.
+        int nRiding = 0;
+        int capacity = Math.max(states.size(), 8);
+        TripSchedule[] schedules = new TripSchedule[capacity];
+        int[] tripIndices = new int[capacity];
+        int[] boardPositions = new int[capacity];
+        double[] boardFractions = new double[capacity];
+        int[] departuresAtBoarding = new int[capacity];
+        int[] frequencyBoardTimes = new int[capacity];
         for (int k = 0; k < hopPoints.length; k++) {
             int hopPoint = hopPoints[k];
             double fraction = fractions[k];
+            if (states.size() > capacity) {
+                capacity = Math.max(states.size(), capacity * 2);
+                schedules = Arrays.copyOf(schedules, capacity);
+                tripIndices = Arrays.copyOf(tripIndices, capacity);
+                boardPositions = Arrays.copyOf(boardPositions, capacity);
+                boardFractions = Arrays.copyOf(boardFractions, capacity);
+                departuresAtBoarding = Arrays.copyOf(departuresAtBoarding, capacity);
+                frequencyBoardTimes = Arrays.copyOf(frequencyBoardTimes, capacity);
+            }
+            for (; nRiding < states.size(); nRiding++) {
+                McRaptorState state = states.get(nRiding);
+                tripIndices[nRiding] = tripIndicesInPattern.get(state);
+                schedules[nRiding] = pattern.tripSchedules.get(tripIndices[nRiding]);
+                boardPositions[nRiding] = boardStopPositionInPattern.get(state);
+                boardFractions[nRiding] = boardHopFractions.containsKey(state)
+                        ? boardHopFractions.get(state) : Double.NaN;
+                departuresAtBoarding[nRiding] =
+                        departureAt(schedules[nRiding], boardPositions[nRiding], boardFractions[nRiding]);
+                if (schedules[nRiding].headwaySeconds != null) {
+                    frequencyBoardTimes[nRiding] = boardTimeForFrequencyTrips.get(state);
+                }
+            }
             if (dropOff) {
-                for (McRaptorState state : states) {
-                    int tripIndexInPattern = tripIndicesInPattern.get(state);
-                    TripSchedule sched = pattern.tripSchedules.get(tripIndexInPattern);
-                    int boardStopPosition = boardStopPositionInPattern.get(state);
-                    double boardHopFraction = boardHopFractions.containsKey(state)
-                            ? boardHopFractions.get(state) : Double.NaN;
-                    int departureAtBoarding = departureAt(sched, boardStopPosition, boardHopFraction);
+                for (int i = 0; i < nRiding; i++) {
+                    TripSchedule sched = schedules[i];
                     int timeHere = departureAt(sched, hop, fraction);
                     int arrival, boardTime;
                     if (sched.headwaySeconds != null) {
-                        boardTime = boardTimeForFrequencyTrips.get(state);
-                        arrival = boardTime + (timeHere - departureAtBoarding);
+                        boardTime = frequencyBoardTimes[i];
+                        arrival = boardTime + (timeHere - departuresAtBoarding[i]);
                     } else {
-                        boardTime = departureAtBoarding;
+                        boardTime = departuresAtBoarding[i];
                         arrival = timeHere;
                     }
-                    if (addState(hopPoint, boardStopPosition, boardHopFraction, hop, fraction, arrival, boardTime,
-                            patIdx, tripIndexInPattern, state, state.accessMode)) {
+                    McRaptorState state = states.get(i);
+                    if (addState(hopPoint, boardPositions[i], boardFractions[i], hop, fraction, arrival, boardTime,
+                            patIdx, tripIndices[i], state, state.accessMode)) {
                         touchedStops.set(hopPoint);
                     }
                 }
@@ -835,6 +863,13 @@ public class McRaptorSuboptimalPathProfileRouter {
         if (back != null && back.time > time)
             throw new IllegalStateException("Attempt to decrement time in state!");
 
+        // Most states offered at stops, and especially at hop points, are dominated. Where that is certain whatever the
+        // new state's fare, skip creating and pricing it.
+        McRaptorStateBag existingBag = bestStates.get(stop);
+        if (existingBag != null && back != null && existingBag.dominatesEveryContinuationOf(time, back, pattern == -1)) {
+            return false;
+        }
+
         McRaptorState state = new McRaptorState();
         state.stop = stop;
         state.boardStopPosition = boardStopPosition;
@@ -1019,6 +1054,12 @@ public class McRaptorSuboptimalPathProfileRouter {
             }
 
             return ret;
+        }
+
+        /** Whether this bag would reject any state continuing the given one and arriving at the given time. */
+        public boolean dominatesEveryContinuationOf (int time, McRaptorState back, boolean transfer) {
+            return best.dominatesEveryContinuationOf(time, back)
+                    && (transfer || nonTransfer.dominatesEveryContinuationOf(time, back));
         }
 
         public Collection<McRaptorState> getBestStates () {

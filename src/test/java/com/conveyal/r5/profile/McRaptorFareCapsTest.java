@@ -93,6 +93,51 @@ public class McRaptorFareCapsTest {
         }
     }
 
+    /**
+     * Skipping states that an existing state dominates whatever their fare (FareDominatingList's
+     * dominatesEveryContinuationOf) changes no travel time.
+     */
+    @Test
+    public void skippingCertainlyDominatedStatesChangesNothing () {
+        RegionalTask request = task(new SimpleInRoutingFareCalculator(), 300);
+        int maxClockTime = request.toTime + request.maxTripDurationMinutes * 60;
+        int[][] withCheck = fareRouterTimes(request, departureTime -> new FareDominatingList(
+                request.inRoutingFareCalculator, request.maxFare, maxClockTime));
+        int[][] withoutCheck = fareRouterTimes(request, departureTime -> new FareDominatingList(
+                request.inRoutingFareCalculator, request.maxFare, maxClockTime) {
+            @Override
+            public boolean dominatesEveryContinuationOf (int time, McRaptorSuboptimalPathProfileRouter.McRaptorState back) {
+                return false;
+            }
+        });
+        assertArrayEquals(withoutCheck, withCheck);
+        long reached = java.util.Arrays.stream(withCheck).flatMapToInt(java.util.Arrays::stream)
+                .filter(t -> t != FastRaptorWorker.UNREACHED).count();
+        assertTrue(reached > 100, "the search should reach many stops, not " + reached);
+    }
+
+    private static int[][] fareRouterTimes (RegionalTask request, java.util.function.IntFunction<DominatingList> lists) {
+        // Start at the stop nearest the origin intersection.
+        Coordinate origin = gridLayout.getIntersectionLatLon(20, 20);
+        int originStop = -1;
+        double nearest = Double.MAX_VALUE;
+        for (int s = 0; s < network.transitLayer.getStopCount(); s++) {
+            var stop = network.transitLayer.stopForIndex.get(s);
+            double d = Math.hypot(stop.stop_lat - origin.y, stop.stop_lon - origin.x);
+            if (d < nearest) {
+                nearest = d;
+                originStop = s;
+            }
+        }
+        gnu.trove.map.TIntIntMap access = new gnu.trove.map.hash.TIntIntHashMap();
+        access.put(originStop, 0);
+        McRaptorSuboptimalPathProfileRouter router = new McRaptorSuboptimalPathProfileRouter(network, request,
+                java.util.Map.of(com.conveyal.r5.api.util.LegMode.WALK, access), null, lists,
+                com.conveyal.r5.analyst.fare.InRoutingFareCalculator.getCollator(request));
+        router.route();
+        return router.getBestTimes();
+    }
+
     private static RegionalTask task (SimpleInRoutingFareCalculator calculator, int maxFare) {
         calculator.fare = 100;
         RegionalTask task = gridLayout.newTaskBuilder()
