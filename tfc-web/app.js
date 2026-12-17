@@ -39,13 +39,12 @@ map.on("load", () => {
     paint: { "fill-color": "#EE7D2F", "fill-opacity": 0.35 } });
   map.addLayer({ id: "selected-line", type: "line", source: "selected",
     paint: { "line-color": "#ED7D2D", "line-width": 2 } });
-  // With the comparison: the area reached only thanks to hail-and-ride, and the edge of the area reached without it.
+  // With the comparison: the area reached only thanks to hail-and-ride.
   map.addSource("gained", { type: "geojson", data: empty });
-  map.addSource("without", { type: "geojson", data: empty });
   map.addLayer({ id: "gained-fill", type: "fill", source: "gained",
-    paint: { "fill-color": "#4671B7", "fill-opacity": 0.5 } });
-  map.addLayer({ id: "without-line", type: "line", source: "without",
-    paint: { "line-color": "#2D4EA2", "line-width": 1.5, "line-dasharray": [2, 1.5] } });
+    paint: { "fill-color": "#4671B7", "fill-opacity": 0.55 } });
+  map.addLayer({ id: "gained-line", type: "line", source: "gained",
+    paint: { "line-color": "#2D4EA2", "line-width": 1 } });
   // The route option being shown: walks dashed grey, rides in strong orange, boarding and alighting places as blue
   // stops.
   map.addSource("route", { type: "geojson", data: empty });
@@ -154,7 +153,7 @@ function clearResult () {
   $("mode").hidden = true;
   if (map.getSource("selected")) {
     const empty = { type: "FeatureCollection", features: [] };
-    for (const id of ["selected", "budgets", "route", "gained", "without"]) map.getSource(id).setData(empty);
+    for (const id of ["selected", "budgets", "route", "gained"]) map.getSource(id).setData(empty);
     emphasiseRoute(false);
   }
 }
@@ -306,22 +305,23 @@ function redraw () {
   $("budget-label").textContent = capLabel(state.caps[selected]);
 
   const features = r.results.map((res, i) => isochrone(res.travelTimes[0], r.grid, cutoff, res.fareCap, i));
-  map.getSource("selected").setData({ type: "FeatureCollection", features: [features[selected]] });
-  const others = $("show-others").checked ? features.filter((_, i) => i !== selected) : [];
+  const without = r.withoutHailAndRide?.results;
+  // With the comparison, the selected budget shows in two parts that do not overlap: orange for what is reached
+  // without hail-and-ride, blue for what hail-and-ride adds.
+  const selectedFeature = without
+    ? isochrone(without[selected].travelTimes[0], r.grid, cutoff, state.caps[selected], selected)
+    : features[selected];
+  map.getSource("selected").setData({ type: "FeatureCollection", features: [selectedFeature] });
+  // The other budgets are shaded on the same basis as the selected one: without hail-and-ride when comparing.
+  const shaded = without
+    ? without.map((res, i) => isochrone(res.travelTimes[0], r.grid, cutoff, res.fareCap, i)) : features;
+  const others = $("show-others").checked ? shaded.filter((_, i) => i !== selected) : [];
   map.getSource("budgets").setData({ type: "FeatureCollection", features: others });
 
-  const without = r.withoutHailAndRide?.results;
   const empty = { type: "FeatureCollection", features: [] };
-  if (without) {
-    const w = without[selected].travelTimes[0];
-    map.getSource("gained").setData({ type: "FeatureCollection",
-      features: [gainedArea(r.results[selected].travelTimes[0], w, r.grid, cutoff)] });
-    map.getSource("without").setData({ type: "FeatureCollection",
-      features: [isochrone(w, r.grid, cutoff, state.caps[selected], selected)] });
-  } else {
-    map.getSource("gained").setData(empty);
-    map.getSource("without").setData(empty);
-  }
+  map.getSource("gained").setData(without ? { type: "FeatureCollection",
+    features: [gainedArea(r.results[selected].travelTimes[0], without[selected].travelTimes[0], r.grid, cutoff)] }
+    : empty);
 
   const areas = r.results.map((res) => areaReached(res.travelTimes[0], r.grid, cutoff));
   const areasWithout = without ? without.map((res) => areaReached(res.travelTimes[0], r.grid, cutoff)) : null;
@@ -362,8 +362,8 @@ function isochrone (minutes, grid, cutoff, fareCap, index) {
 }
 
 // The area reached within the cutoff with hail-and-ride but not without it, as one GeoJSON feature. It is contoured
-// from both travel times the way the isochrones are (at cutoff + 0.5, unreached as very far), so its edges follow the
-// orange area and the dashed line exactly instead of outlining whole grid cells.
+// from both travel times the way the isochrones are (at cutoff + 0.5, unreached as very far), so it meets the orange
+// area reached without hail-and-ride exactly, without gaps or overlaps.
 function gainedArea (withTimes, withoutTimes, grid, cutoff) {
   const level = cutoff + 0.5;
   const values = new Float64Array(withTimes.length);
