@@ -1,3 +1,30 @@
+# Transport for Cairo's fork of Conveyal R5: fare-aware accessibility tool
+
+<img src="tfc-web/img/tfc-logo.png" alt="Transport for Cairo" height="56">
+
+This is Transport for Cairo's (TfC) fork of the Conveyal R5 routing engine. It adds a **fare-aware accessibility
+tool**: drop a pin on a map, choose a time limit and fare budgets, and see where you can get to, in how long and for
+how much, with the route options to any place. Everything runs on your own computer.
+
+What the fork adds to R5:
+
+- **Hail-and-ride.** GTFS `continuous_pickup` and `continuous_drop_off` are read, and riders can board and alight
+  along those routes, not only at stops. It can be switched off per feed for any calculation, and compared with no
+  hail-and-ride, without building the network again.
+- **Fares from standard GTFS fare rules** (`fare_attributes.txt`, `fare_rules.txt`), priced during routing, with
+  several fare budgets answered from one search.
+- **An engine service and web page**: isochrones per fare budget, route options between two places, and networks
+  added from your own OpenStreetMap extract and GTFS feeds.
+- Fixes and speed-ups to R5's fare-aware router (McRAPTOR).
+
+**To run the tool**, see [tfc-web/README.md](tfc-web/README.md). For the licence, the TfC name and logo, and data
+credits, see [NOTICE.md](NOTICE.md). The tool lives on the `tfc/integration` branch. Conveyal does not support this
+fork; please report problems here, not to Conveyal.
+
+The rest of this file is R5's own README.
+
+---
+
 # Conveyal R5 Routing Engine
 
 ## R5: Rapid Realistic Routing on Real-world and Reimagined networks

@@ -97,7 +97,7 @@ public class EngineService {
 
     /** Start answering HTTP requests. */
     public void start () {
-        http = Service.ignite().port(config.port);
+        http = Service.ignite().ipAddress(config.host).port(config.port);
         if (config.webDirectory != null) {
             Path web = baseDirectory.resolve(config.webDirectory).toAbsolutePath().normalize();
             if (Files.isDirectory(web)) http.staticFiles.externalLocation(web.toString());

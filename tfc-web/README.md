@@ -18,13 +18,13 @@ on one computer; nothing is sent elsewhere apart from the background map tiles.
 
 ## 1. Write a settings file
 
-Create a JSON file anywhere, for example `D:\tfc-tool\service.json`. Paths in it are relative to the file itself.
+Create a JSON file anywhere, for example `tfc-tool/service.json`. Paths in it are relative to the file itself.
 
 ```json
 {
   "port": 7070,
   "cacheDirectory": "cache",
-  "webDirectory": "D:/_TfC/Repos/_Software/r5/tfc-web",
+  "webDirectory": "/path/to/r5/tfc-web",
   "allowAddingNetworks": true,
   "cities": [
     {
@@ -39,6 +39,10 @@ Create a JSON file anywhere, for example `D:\tfc-tool\service.json`. Paths in it
 }
 ```
 
+- `webDirectory` is this folder (`tfc-web` in the repository); use its full path, or a path relative to the file.
+- `host` is `127.0.0.1` if left out, so only this computer can open the page. Set `"0.0.0.0"` to share it on a
+  network you trust. The service has no sign-in: anyone who can reach it can add, edit and remove networks, unless
+  `allowAddingNetworks` is `false`. Do not put it on the open internet as it is.
 - `cities` may be empty (`[]`): then every network is added from the page.
 - `network.continuousStopSpacingMeters` sets how far apart (in metres) riders can board and alight along routes whose
   GTFS allows continuous pick-up or drop-off (hail-and-ride); 50 m if left out. Routes without those fields stop only
@@ -50,10 +54,10 @@ Create a JSON file anywhere, for example `D:\tfc-tool\service.json`. Paths in it
 
 ## 2. Start the service
 
-In PowerShell, from the repository folder:
+In a terminal, from the repository folder (Windows, macOS or Linux):
 
-```powershell
-gradle runTfcService "-Pconfig=D:\tfc-tool\service.json"
+```
+gradle runTfcService -Pconfig=/path/to/tfc-tool/service.json
 ```
 
 The first start builds each network from its files: under a minute for a town, a few minutes for Greater Cairo.

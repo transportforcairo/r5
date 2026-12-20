@@ -43,6 +43,13 @@ public class ServiceConfig {
      */
     public boolean allowAddingNetworks = true;
 
+    /**
+     * Network address to listen on. The default answers only this computer. Use "0.0.0.0" to answer other computers
+     * too, but only on a network you trust: the service has no sign-in, and anyone who can reach it can add, edit
+     * and remove networks unless allowAddingNetworks is false.
+     */
+    public String host = "127.0.0.1";
+
     /** Results kept in memory for repeated identical requests. */
     public int resultCacheSize = 32;
 
