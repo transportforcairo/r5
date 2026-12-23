@@ -7,7 +7,9 @@ plugins {
 
 group = 'com.conveyal'
 // set version to `git describe --tags --always --first-parent`, plus '.dirty' if local changes are present.
-version gitVersion()
+// Source archives downloaded from GitHub have no git history, so fall back to a fixed version there.
+def hasGitHistory = new File(rootDir, '.git').exists()
+version hasGitHistory ? gitVersion() : 'unknown'
 
 java {
     toolchain {
@@ -118,14 +120,14 @@ task testRunnable(type: JavaExec) {
 // such as the full commit ID and branch name, rather than just the version available in the JAR manifest.
 task createVersionProperties(dependsOn: processResources) {
     doLast {
-        def details = versionDetails()
+        def details = hasGitHistory ? versionDetails() : null
         def dir = new File(buildDir, "resources/main/com/conveyal/r5/")
         mkdir(dir)
         new File(dir, "version.properties").withWriter { w ->
             Properties p = new Properties()
             p['version'] = project.version.toString()
-            p['commit'] = details.gitHashFull
-            p['branch'] = details.branchName ?: "NONE" // avoid NPE when building pushed tag
+            p['commit'] = details?.gitHashFull ?: 'unknown'
+            p['branch'] = details?.branchName ?: "NONE" // avoid NPE when building pushed tag
             p.store w, null
         }
         // Also make a simple one-line version.txt for scripts to use
