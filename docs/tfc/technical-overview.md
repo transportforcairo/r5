@@ -74,7 +74,7 @@ fares that depend on distance.
 **Sharing hop points.** Many informal routes run along the same streets. Giving each route its own hop points made
 Greater Cairo's network too large for 8 GB of memory (153,029 stops at 100 m spacing). Hop points are now shared: a
 new point close to an existing stop or hop point of the same feed and fare zone reuses it. Greater Cairo then has
-21,475 stops and hop points. The cost is a short, bounded extra walk.
+21,475 stops and hop points (22,874 with the feeds of December 2026). The cost is a short, bounded extra walk.
 
 **Switching it off.** Hail-and-ride can be switched off per feed for any calculation, without rebuilding the
 network: the routers simply skip the hop points of that feed's routes. The page can also compare results with and
@@ -134,6 +134,10 @@ A tool used by clicking on a map must answer in seconds. The first fare-aware ru
 minutes per budget. The changes below, each checked to give identical travel times at all 25,521 test destinations,
 brought one point with four budgets down to about six seconds on a laptop (Intel i7-10510U, 8 threads).
 
+The feeds of December 2026 have different fares on hundreds of bus routes, which gives the search many more
+combinations of time and fare to keep. The last change in the table answers that: at four Cairo locations it cut a new
+calculation from 6–25 s to 3–5 s, with identical travel times. Some departure windows still take about 10 s.
+
 | Change | Why it helps |
 |---|---|
 | Answer all budgets from one search | One search instead of one per budget |
@@ -142,6 +146,7 @@ brought one point with four budgets down to about six seconds on a laptop (Intel
 | Skip journeys beaten whatever their fare | Avoids pricing journeys that cannot matter |
 | Keep search data in arrays | Faster than hash-table lookups |
 | Match fares by number codes and price only the new ride | Fare matching was half the search time |
+| Keep only the cheapest riders on each vehicle when its fare is flat | On a flat fare, a rider who has paid more so far can never do better on the same vehicle |
 | Route options on several threads | Route options between two places dropped from 37 s to 2–6 s |
 
 ### 3.5 Engine service
@@ -200,7 +205,7 @@ each budget. Of 79 stations, 70 were first reached at exactly the budget the far
 reached under a lower budget by riding to a cheaper station and walking the rest, which is correct.
 
 **Hail-and-ride in Cairo.** From central Cairo, the area reached within 30 to 60 minutes is about 28% to 38% larger
-with bus hail-and-ride than without it. From places far from stops the difference can be several times larger.
+with bus hail-and-ride than without it (measured on the feeds before December 2026). From places far from stops the difference can be several times larger.
 
 ## 5. Known limitations
 

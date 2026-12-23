@@ -22,7 +22,9 @@ No data is licensed under this repository's licence:
 
 - **Street maps** come from OpenStreetMap, © OpenStreetMap contributors, under the Open Database Licence (ODbL).
   Anyone who shares a network built from it must credit OpenStreetMap and follow the ODbL.
-- **Public transport timetables (GTFS feeds)** keep the licence of whoever published them.
+- **Public transport timetables (GTFS feeds)** keep the licence of whoever published them. The Greater Cairo feeds in
+  the example download are © Transport for Cairo, under
+  [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 - **The background map** on the page is CARTO's Positron style, © CARTO, under CARTO's terms of use.
 
 ## Credits

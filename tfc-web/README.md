@@ -17,6 +17,20 @@ on one computer; nothing is sent elsewhere apart from the background map tiles.
   - one or more GTFS feeds (`.zip`). Fares come only from the feeds' `fare_attributes.txt` and `fare_rules.txt`;
     routes without a fare are given one estimated from the feed's priced routes (by agency and route length).
 
+## Quick start with the Greater Cairo example
+
+1. Download `example-cairo.zip` from the [releases page](https://github.com/transportforcairo/r5/releases) and unzip
+   it into the repository folder, so that `example-cairo` sits next to `tfc-web`.
+2. From the repository folder, run:
+
+   ```
+   gradle runTfcService -Pconfig=example-cairo/cairo.json
+   ```
+
+3. When the log says `The cairo network is ready`, open http://localhost:7070/.
+
+To use your own city, follow the steps below.
+
 ## 1. Write a settings file
 
 Create a JSON file anywhere, for example `tfc-tool/service.json`. Paths in it are relative to the file itself.
@@ -34,7 +48,7 @@ Create a JSON file anywhere, for example `tfc-tool/service.json`. Paths in it ar
       "osm": "data/GCR.osm.pbf",
       "gtfs": ["data/metro.zip", "data/bus.zip"],
       "network": { "continuousStopSpacingMeters": 100 },
-      "defaultDate": "2026-06-03"
+      "defaultDate": "2027-01-13"
     }
   ]
 }
