@@ -86,7 +86,7 @@ public class RouteExplainer {
         p.directModes = EnumSet.of(LegMode.WALK);
         p.maxFare = r.maxFare == null ? NO_LIMIT : r.maxFare;
         p.continuousStoppingOffForFeeds = r.hailAndRideOff.isEmpty() ? null : java.util.Set.copyOf(r.hailAndRideOff);
-        InRoutingFareCalculator calculator = IsochroneComputer.calculator();
+        InRoutingFareCalculator calculator = IsochroneComputer.calculator(city);
         calculator.transitLayer = transit;
         p.inRoutingFareCalculator = calculator;
 
@@ -120,7 +120,7 @@ public class RouteExplainer {
                     // The router keeps states whose fare less any transfer allowance is within the limit, so the
                     // fare actually paid can be higher; such journeys are over budget.
                     if (r.maxFare != null && state.fare != null && state.fare.cumulativeFarePaid > r.maxFare) continue;
-                    Itinerary itinerary = new Itinerary(state, departureTime, network, r);
+                    Itinerary itinerary = new Itinerary(state, departureTime, network, r, city.estimatedFares().fareByRoute);
                     if (!seen.add(itinerary.signature)) continue;
                     options.computeIfAbsent(itinerary.signature, k -> new Option()).add(itinerary);
                 }
@@ -247,7 +247,8 @@ public class RouteExplainer {
         final String signature;
         final String summary;
 
-        Itinerary (McRaptorState last, int departureTime, TransportNetwork network, RoutesRequest r) {
+        Itinerary (McRaptorState last, int departureTime, TransportNetwork network, RoutesRequest r,
+                   Map<String, Double> estimatedFares) {
             this.departureTime = departureTime;
             this.seconds = last.time - departureTime;
             this.fare = last.fare == null ? 0 : last.fare.cumulativeFarePaid;
@@ -289,6 +290,7 @@ public class RouteExplainer {
                     ride.put("alightTime", IsochroneComputer.clock(s.time));
                     ride.put("seconds", s.time - s.boardTime);
                     ride.put("fareChange", cumulative - farePaid);
+                    if (estimatedFares.containsKey(pattern.routeId)) ride.put("fareEstimated", true);
                     ride.put("fareSoFar", cumulative);
                     ride.put("geometry", rideGeometry(transit, pattern, s));
                     legs.add(ride);

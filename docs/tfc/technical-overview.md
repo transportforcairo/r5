@@ -94,8 +94,21 @@ when:
 - any zones the trip passes through match the rule, if the rule names them
 - the group stays within the fare's number of transfers and time limit
 
-Each feed's fares apply only to that feed's routes, so a trip that uses two feeds pays the fare of each. Rides that
-no fare covers count as free, and the page says which feeds have no fares.
+Each feed's fares apply only to that feed's routes, so a trip that uses two feeds pays the fare of each.
+
+**Routes without a fare.** Feeds often price only some routes. Counting the others as free would make budgets
+meaningless wherever those routes matter, so the tool estimates a flat fare for each route that no fare covers,
+from the routes of the same feed that have a fare of their own:
+
+1. if the route's agency has at least 10 priced routes and their fares rise with route length, a straight line of
+   fare against route length, kept within that agency's lowest and highest fares
+2. otherwise the median fare of the agency's priced routes
+3. otherwise, for an agency with no priced routes, the median fare of the feed's priced routes
+
+Estimates are rounded like the feed's own fares. A feed with no fares at all gets no estimates, and its rides stay
+free. The page says how many routes use estimated fares, and route options mark those fares as estimates. In the
+Greater Cairo bus feed of December 2026, 533 of 984 routes have fares; microbus fares follow route length as
+about EGP 7.60 plus EGP 0.43 per km.
 
 **One search for all budgets.** A journey that fits a lower budget is never discarded in favour of a dearer one, so a
 single search with the highest budget holds the best journey for every lower budget. The tool answers all budgets

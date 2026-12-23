@@ -14,7 +14,8 @@ on one computer; nothing is sent elsewhere apart from the background map tiles.
 - **Inputs for each network** (optional at start: networks can also be added from the page):
   - a street map: an OpenStreetMap extract (`.osm.pbf`), for example from https://download.geofabrik.de/ or
     https://extract.bbbike.org/;
-  - one or more GTFS feeds (`.zip`). Fares come only from the feeds' `fare_attributes.txt` and `fare_rules.txt`.
+  - one or more GTFS feeds (`.zip`). Fares come only from the feeds' `fare_attributes.txt` and `fare_rules.txt`;
+    routes without a fare are given one estimated from the feed's priced routes (by agency and route length).
 
 ## 1. Write a settings file
 

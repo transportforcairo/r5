@@ -95,13 +95,13 @@ public class IsochroneComputer {
         TransportNetwork network = city.network();
         long start = System.nanoTime();
         WebMercatorExtents extents = WebMercatorExtents.forWgsEnvelope(city.analysisEnvelope(), DEFAULT_ZOOM);
-        List<Map<String, Object>> results = results(r, network, extents, r.hailAndRideOff);
+        List<Map<String, Object>> results = results(r, city, extents, r.hailAndRideOff);
         Map<String, Object> comparison = null;
         if (r.compareWithoutHailAndRide) {
             List<String> allOff = new ArrayList<>(city.hailAndRideFeeds());
             comparison = new LinkedHashMap<>();
             comparison.put("hailAndRideOff", allOff);
-            comparison.put("results", results(r, network, extents, allOff));
+            comparison.put("results", results(r, city, extents, allOff));
         }
         long ms = (System.nanoTime() - start) / 1_000_000;
 
@@ -125,8 +125,9 @@ public class IsochroneComputer {
 
     /** One result per fare cap (or one without fares), with hail-and-ride switched off for the given feeds. */
     private static List<Map<String, Object>> results (
-            IsochroneRequest r, TransportNetwork network, WebMercatorExtents extents, List<String> hailAndRideOff
+            IsochroneRequest r, CityNetwork city, WebMercatorExtents extents, List<String> hailAndRideOff
     ) {
+        TransportNetwork network = city.network();
         TravelTimeSurfaceTask task = new TravelTimeSurfaceTask();
         task.date = LocalDate.parse(r.date);
         task.fromTime = seconds(r.fromTime);
@@ -155,7 +156,7 @@ public class IsochroneComputer {
             OneOriginResult result = new TravelTimeComputer(task, network).computeTravelTimes();
             results.add(resultEntry(null, result));
         } else {
-            task.inRoutingFareCalculator = calculator();
+            task.inRoutingFareCalculator = calculator(city);
             int[] caps = r.fareCaps.stream().mapToInt(Integer::intValue).toArray();
             task.maxFare = r.fareCaps.stream().mapToInt(Integer::intValue).max().getAsInt();
             OneOriginResult[] perCap = new TravelTimeComputer(task, network).computeTravelTimesForFareCaps(caps);
@@ -165,13 +166,15 @@ public class IsochroneComputer {
     }
 
     /** How fares are found, as given in every result's provenance. */
-    static final String FARES = "GTFS fare rules of each feed (fare_attributes.txt, fare_rules.txt); rides no fare "
-            + "applies to cost nothing; prices in hundredths of the currency unit";
+    static final String FARES = "GTFS fare rules of each feed (fare_attributes.txt, fare_rules.txt); rides on routes "
+            + "no fare applies to are charged a fare estimated from the feed's priced routes (by agency and route "
+            + "length); prices in hundredths of the currency unit";
 
     /** Fares from the feeds' GTFS fare rules only, in hundredths of the currency unit. */
-    static GtfsFareRulesCalculator calculator () {
+    static GtfsFareRulesCalculator calculator (CityNetwork city) {
         GtfsFareRulesCalculator calculator = new GtfsFareRulesCalculator();
         calculator.fareUnitsPerCurrencyUnit = 100;
+        calculator.defaultFareByRoute = city.estimatedFares().fareByRoute;
         return calculator;
     }
 

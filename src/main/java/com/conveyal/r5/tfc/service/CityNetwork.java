@@ -2,6 +2,7 @@ package com.conveyal.r5.tfc.service;
 
 import com.conveyal.gtfs.model.Service;
 import com.conveyal.r5.SoftwareVersion;
+import com.conveyal.r5.analyst.fare.EstimatedRouteFares;
 import com.conveyal.r5.analyst.fare.GtfsFareRulesCalculator;
 import com.conveyal.r5.kryo.KryoNetworkSerializer;
 import com.conveyal.r5.tfc.service.ServiceConfig.CityConfig;
@@ -60,6 +61,9 @@ public class CityNetwork {
     private volatile List<GtfsFareRulesCalculator.FeedFares> feedFares;
     /** The number of routes of each feed (by feed ID) where hail-and-ride is allowed; feeds without any are left out. */
     private volatile Map<String, Integer> hailAndRideRoutes = Map.of();
+
+    /** Fares estimated for routes no GTFS fare covers, used in every fare-aware calculation. */
+    private volatile EstimatedRouteFares estimatedFares = EstimatedRouteFares.NONE;
     /** Stops not linked to any street, a sign that the street map does not cover the whole area. */
     private volatile int unlinkedStops;
     /** A new version of this network being built after an edit; this one is used until it is ready. */
@@ -122,6 +126,9 @@ public class CityNetwork {
             if (config.defaultDate == null) suggestedDate = busiestDate(loaded);
             feedFares = GtfsFareRulesCalculator.faresByFeed(loaded.transitLayer);
             hailAndRideRoutes = hailAndRideRoutesByFeed(loaded.transitLayer);
+            estimatedFares = EstimatedRouteFares.of(loaded.transitLayer);
+            estimatedFares.routesByFeed.forEach((feed, n) -> LOG.info("{}: estimated fares for {} routes of {}",
+                    config.id, n, feed));
             int unlinked = 0;
             for (int s = 0; s < loaded.transitLayer.getStopCount(); s++) {
                 if (loaded.transitLayer.streetVertexForStop.get(s) < 0) unlinked++;
@@ -250,6 +257,11 @@ public class CityNetwork {
         return ids;
     }
 
+    /** Fares estimated for routes no GTFS fare covers. */
+    EstimatedRouteFares estimatedFares () {
+        return estimatedFares;
+    }
+
     /** The IDs of the feeds with hail-and-ride on some route, which can be switched off per request. */
     public java.util.Set<String> hailAndRideFeeds () {
         return new java.util.TreeSet<>(hailAndRideRoutes.keySet());
@@ -297,6 +309,8 @@ public class CityNetwork {
         }
         d.put("fareUnitsPerCurrencyUnit", 100);
         d.put("hailAndRideRoutes", hailAndRideRoutes);
+        d.put("estimatedFareRoutes", estimatedFares.routesByFeed);
+        d.put("fareEstimates", estimatedFares.methodByFeedAndAgency);
         TransportNetwork n = network;
         if (n != null) {
             d.put("stops", n.transitLayer.getStopCount());

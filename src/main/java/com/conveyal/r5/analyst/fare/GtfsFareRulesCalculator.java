@@ -42,8 +42,8 @@ import java.util.TreeSet;
  *     <li>if the fare has a transfer_duration, the last ride of the group begins no later than that many seconds after
  *     the first. A transfer_duration of zero is treated as no limit, as some feeds use it that way.</li>
  * </ul>
- * A ride that no fare covers on its own is charged the default fare for its agency, or the overall default fare, or
- * nothing. Feeds that only price some services (for example a metro feed combined with a bus feed without fares) can
+ * A ride that no fare covers on its own is charged the default fare for its route (see {@link EstimatedRouteFares}),
+ * or for its agency, or the overall default fare, or nothing. Feeds that only price some services (for example a metro feed combined with a bus feed without fares) can
  * use these defaults.
  *
  * For example, a metro whose fare_rules give a fare for every pair of stations (each station being its own zone) and
@@ -68,6 +68,12 @@ public class GtfsFareRulesCalculator extends InRoutingFareCalculator {
 
     /** Integer fare units per currency unit; prices are rounded to whole fare units. */
     public int fareUnitsPerCurrencyUnit = 100;
+
+    /**
+     * Default fare in currency units for a ride no fare covers, by scoped route id ("feed:route", or the bare route id
+     * when the feed is not known). Takes precedence over the agency and overall defaults.
+     */
+    public Map<String, Double> defaultFareByRoute = new HashMap<>();
 
     /** Default fare in currency units for a ride no fare covers, by agency_id. Takes precedence over defaultFare. */
     public Map<String, Double> defaultFareByAgency = new HashMap<>();
@@ -557,7 +563,9 @@ public class GtfsFareRulesCalculator extends InRoutingFareCalculator {
         int singleRidePrice (Ride ride, GtfsFareRulesCalculator calculator) {
             int best = cheapestFare(Collections.singletonList(ride), 0, 0);
             if (best != Integer.MAX_VALUE) return best;
-            Double fallback = calculator.defaultFareByAgency.get(ride.agencyId);
+            Double fallback = calculator.defaultFareByRoute.isEmpty() ? null : calculator.defaultFareByRoute.get(
+                    ride.feedId == null ? ride.routeId : ride.feedId + ":" + ride.routeId);
+            if (fallback == null) fallback = calculator.defaultFareByAgency.get(ride.agencyId);
             if (fallback == null) fallback = calculator.defaultFare;
             return fallback == null ? 0 : (int) Math.round(fallback * unitsPerCurrencyUnit);
         }

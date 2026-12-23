@@ -544,7 +544,9 @@ function legText (leg) {
     return `<li>Walk ${minutes(leg.seconds)}${leg.to ? " to " + escapeHtml(leg.to.name) : " to the destination"}.</li>`;
   }
   const wait = leg.waitSeconds ? ` Wait about ${minutes(leg.waitSeconds)}.` : "";
-  const fare = leg.fareChange > 0 ? `Pay ${money(leg.fareChange)}.` : leg.fareChange < 0
+  const fare = leg.fareChange > 0
+    ? (leg.fareEstimated ? `Pay about ${money(leg.fareChange)} (estimated fare).` : `Pay ${money(leg.fareChange)}.`)
+    : leg.fareChange < 0
     ? `Fare adjusted by ${money(leg.fareChange)}.` : "No extra fare.";
   const agency = leg.agency ? ` (${escapeHtml(leg.agency)})` : "";
   return `<li>${wait} Take ${escapeHtml(routeLabel(leg))}${agency}`
@@ -725,6 +727,13 @@ function fareCoverage (city) {
     const name = escapeHtml(f.feedId || "feed");
     if (f.routes === 0) return "";
     if (f.routesWithFares === f.routes) return `<p>Fares: all ${f.routes} routes of ${name} have fares.</p>`;
+    const estimated = city.estimatedFareRoutes?.[f.feedId] || 0;
+    if (estimated > 0) {
+      const how = Object.entries(city.fareEstimates || {}).filter(([k]) => k.startsWith(f.feedId + " / "))
+        .map(([k, v]) => `${k.slice(f.feedId.length + 3)}: ${v}`).join("\n");
+      return `<p title="${escapeHtml(how)}">Fares: ${f.routesWithFares} of ${f.routes} routes of ${name} have fares; `
+        + `the other ${estimated} use fares estimated from similar routes.</p>`;
+    }
     const none = f.routesWithFares === 0;
     return `<p class="warning">${none ? `${name} has no fares` : `${f.routes - f.routesWithFares} of ${f.routes}`
       + ` routes of ${name} have no fare`}: their rides count as free.</p>`;
