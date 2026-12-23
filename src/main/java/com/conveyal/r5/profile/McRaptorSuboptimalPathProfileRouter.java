@@ -399,6 +399,8 @@ public class McRaptorSuboptimalPathProfileRouter {
         for (int patIdx = touchedPatterns.nextSetBit(0); patIdx >= 0; patIdx = touchedPatterns.nextSetBit(patIdx + 1)) {
             // The states riding this pattern, with the trip each boarded and where.
             Riders riders = new Riders();
+            riders.keepOnlyCheapestPerVehicle = request.inRoutingFareCalculator != null
+                    && request.inRoutingFareCalculator.rideAddsFixedFare(patIdx);
 
             TripPattern pattern = network.transitLayer.tripPatterns.get(patIdx);
             RouteInfo routeInfo = network.transitLayer.routes.get(pattern.routeIndex);
@@ -664,12 +666,34 @@ public class McRaptorSuboptimalPathProfileRouter {
         /** Clock time of boarding, for frequency-based trips (whose schedules hold relative times). */
         int[] frequencyBoardTimes = new int[8];
 
+        /**
+         * Whether to keep, of the riders on one vehicle, only those that had paid least when they boarded. Valid when a
+         * ride on the pattern adds the same fare whatever happened before and wherever it is boarded and left (see
+         * InRoutingFareCalculator.rideAddsFixedFare): riders on one vehicle then reach every later stop and hop point at
+         * the same time, and the one that had paid less always arrives with the lower fare and no transfer allowance.
+         * Riders are added in order along the pattern, so a rider already on board boarded no later than a new one and
+         * can alight wherever the new one can.
+         */
+        boolean keepOnlyCheapestPerVehicle;
+
         int size () {
             return states.size();
         }
 
         void add (McRaptorState state, TripSchedule schedule, int trip, int boardPosition, double boardFraction,
                   int frequencyBoardTime) {
+            int departure = departureAt(schedule, boardPosition, boardFraction);
+            if (keepOnlyCheapestPerVehicle && state.fare != null) {
+                for (int r = 0; r < states.size(); r++) {
+                    McRaptorState other = states.get(r);
+                    if (trips[r] == trip && other.fare != null && other.accessMode == state.accessMode
+                            && other.fare.cumulativeFarePaid <= state.fare.cumulativeFarePaid
+                            && (schedule.headwaySeconds == null
+                                || frequencyBoardTimes[r] - departuresAtBoarding[r] == frequencyBoardTime - departure)) {
+                        return;
+                    }
+                }
+            }
             int i = states.size();
             if (i == trips.length) {
                 int n = 2 * i;
@@ -685,7 +709,7 @@ public class McRaptorSuboptimalPathProfileRouter {
             trips[i] = trip;
             boardPositions[i] = boardPosition;
             boardFractions[i] = boardFraction;
-            departuresAtBoarding[i] = departureAt(schedule, boardPosition, boardFraction);
+            departuresAtBoarding[i] = departure;
             frequencyBoardTimes[i] = frequencyBoardTime;
         }
 

@@ -39,6 +39,16 @@ public abstract class InRoutingFareCalculator implements Serializable {
 
     public abstract String getType ();
 
+    /**
+     * Whether a ride on the given pattern always adds the same amount to the fare paid before it, wherever it is
+     * boarded and left, whatever the rides before it, and leaves no transfer allowance. The fare router can then keep,
+     * of the riders on one vehicle, only those that had paid least when they boarded. False unless a calculator knows
+     * better.
+     */
+    public boolean rideAddsFixedFare (int patternIndex) {
+        return false;
+    }
+
     public void setType (String type) {
         /* do nothing */
     }

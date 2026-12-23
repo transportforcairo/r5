@@ -216,7 +216,7 @@ public class GtfsFareRulesCalculator extends InRoutingFareCalculator {
         }
         Journey before = journeyOf(state.back, fares);
         if (state.pattern == -1 || state.back == null) return before;
-        return before.plus(rideOf(state), fares, this);
+        return before.plus(rideOf(state, fares), fares, this);
     }
 
     /**
@@ -279,12 +279,14 @@ public class GtfsFareRulesCalculator extends InRoutingFareCalculator {
         int boardZoneCode;
         int alightZoneCode;
         BitSet zones;
-        /** The fares that might cover the ride, as {@link FareIndex#faresForRoute}. */
+        /** The fares of the ride's feed that might cover it. */
         FareInfo[] fares;
+        /** Price in fare units when no fare covers the ride, or -1 to look it up from the calculator's defaults. */
+        int defaultPrice = -1;
     }
 
     /** The transit ride ending at the given state, which must have a pattern and a state before it. */
-    private Ride rideOf (McRaptorState s) {
+    private Ride rideOf (McRaptorState s, FareIndex fares) {
         TripPattern pattern = transitLayer.tripPatterns.get(s.pattern);
         RouteInfo route = transitLayer.routes.get(pattern.routeIndex);
         Ride ride = new Ride();
@@ -294,16 +296,74 @@ public class GtfsFareRulesCalculator extends InRoutingFareCalculator {
         ride.agencyId = route.agency_id;
         ride.boardZone = transitLayer.fareZoneForStop.get(s.back.stop);
         ride.alightZone = transitLayer.fareZoneForStop.get(s.stop);
-        ride.zonesVisited = new HashSet<>();
-        if (ride.boardZone != null) ride.zonesVisited.add(ride.boardZone);
-        if (ride.alightZone != null) ride.zonesVisited.add(ride.alightZone);
-        for (int p = s.boardStopPosition + 1; p <= s.alightStopPosition && p < pattern.stops.length; p++) {
-            String zone = transitLayer.fareZoneForStop.get(pattern.stops[p]);
-            if (zone != null) ride.zonesVisited.add(zone);
+        ride.defaultPrice = defaultPrices()[s.pattern];
+        // Only contains_id rules look at the zones passed through; skip them when no fare has such rules.
+        if (fares.anyContains) {
+            ride.zonesVisited = new HashSet<>();
+            if (ride.boardZone != null) ride.zonesVisited.add(ride.boardZone);
+            if (ride.alightZone != null) ride.zonesVisited.add(ride.alightZone);
+            for (int p = s.boardStopPosition + 1; p <= s.alightStopPosition && p < pattern.stops.length; p++) {
+                String zone = transitLayer.fareZoneForStop.get(pattern.stops[p]);
+                if (zone != null) ride.zonesVisited.add(zone);
+            }
         }
         ride.boardTime = s.boardTime;
         ride.alightTime = s.time;
         return ride;
+    }
+
+    /** For each pattern, whether a ride on it adds a fixed fare (see {@link #rideAddsFixedFare}); built on first use. */
+    private transient volatile boolean[] fixedFareByPattern;
+
+    /**
+     * True when every fare that could cover a ride on the pattern allows no transfers and has no zone rules. Such a
+     * ride is then priced on its own, by the cheapest of those fares (or its default fare), wherever it is boarded and
+     * left; no fare can group it with the rides before it, and it leaves no fare that a later ride could extend.
+     */
+    @Override
+    public boolean rideAddsFixedFare (int patternIndex) {
+        boolean[] fixed = fixedFareByPattern;
+        if (fixed == null || fixed.length != transitLayer.tripPatterns.size()) {
+            FareIndex index = index();
+            fixed = new boolean[transitLayer.tripPatterns.size()];
+            for (int p = 0; p < fixed.length; p++) {
+                TripPattern pattern = transitLayer.tripPatterns.get(p);
+                Ride ride = new Ride();
+                int colon = pattern.routeId == null ? -1 : pattern.routeId.indexOf(':');
+                ride.feedId = colon < 0 ? null : pattern.routeId.substring(0, colon);
+                ride.routeId = transitLayer.routes.get(pattern.routeIndex).route_id;
+                index.encode(ride);
+                boolean all = true;
+                for (FareInfo fare : ride.fares) {
+                    if (fare.transfers != 0 || fare.destinationSlotsByOriginSlot != null || fare.containsCodes != null) {
+                        all = false;
+                        break;
+                    }
+                }
+                fixed[p] = all;
+            }
+            fixedFareByPattern = fixed;
+        }
+        return fixed[patternIndex];
+    }
+
+    /** Default price of a ride on each pattern in fare units, for rides no fare covers; built on first use. */
+    private transient volatile int[] defaultPriceByPattern;
+
+    private int[] defaultPrices () {
+        int[] prices = defaultPriceByPattern;
+        if (prices == null || prices.length != transitLayer.tripPatterns.size()) {
+            prices = new int[transitLayer.tripPatterns.size()];
+            for (int p = 0; p < prices.length; p++) {
+                TripPattern pattern = transitLayer.tripPatterns.get(p);
+                Double fare = pattern.routeId == null ? null : defaultFareByRoute.get(pattern.routeId);
+                if (fare == null) fare = defaultFareByAgency.get(transitLayer.routes.get(pattern.routeIndex).agency_id);
+                if (fare == null) fare = defaultFare;
+                prices[p] = fare == null ? 0 : (int) Math.round(fare * fareUnitsPerCurrencyUnit);
+            }
+            defaultPriceByPattern = prices;
+        }
+        return prices;
     }
 
     /** The index of the current transit layer's fares, rebuilt if the calculator is used with another layer. */
@@ -452,6 +512,13 @@ public class GtfsFareRulesCalculator extends InRoutingFareCalculator {
         final FareInfo[] faresWithoutRoutes;
         /** By route code (the unknown route code last), the fares naming that route followed by those naming none. */
         final FareInfo[][] faresByRouteCode;
+        /**
+         * By route code and feed slot (feed code + 1; slot 0 for a ride whose feed is not known), the fares of
+         * faresByRouteCode that a ride of that feed could use: fares of other feeds are left out.
+         */
+        final FareInfo[][][] faresByRouteAndFeedSlot;
+        /** Whether any fare has contains_id rules, the only rules that look at the zones a ride passes through. */
+        final boolean anyContains;
         final int highestPrice;
         final int unitsPerCurrencyUnit;
 
@@ -502,6 +569,19 @@ public class GtfsFareRulesCalculator extends InRoutingFareCalculator {
                 all.addAll(withoutRoutes);
                 faresByRouteCode[r] = all.toArray(new FareInfo[0]);
             }
+            int feedSlots = feedCodes.size() + 2;          // unknown feed, each feed code, and a feed no fare names
+            faresByRouteAndFeedSlot = new FareInfo[faresByRouteCode.length][feedSlots][];
+            boolean contains = false;
+            for (int r = 0; r < faresByRouteCode.length; r++) {
+                faresByRouteAndFeedSlot[r][0] = faresByRouteCode[r];
+                for (int slot = 1; slot < feedSlots; slot++) {
+                    int feed = slot - 1;
+                    faresByRouteAndFeedSlot[r][slot] = Arrays.stream(faresByRouteCode[r])
+                            .filter(f -> f.feedCode < 0 || f.feedCode == feed).toArray(FareInfo[]::new);
+                }
+                for (FareInfo f : faresByRouteCode[r]) contains |= f.containsCodes != null;
+            }
+            anyContains = contains;
             if (nZeroDurations > 0) {
                 LOG.info("{} fares have a blank or zero transfer_duration, treated as no time limit.", nZeroDurations);
             }
@@ -533,7 +613,7 @@ public class GtfsFareRulesCalculator extends InRoutingFareCalculator {
             ride.feed = ride.feedId == null ? -1 : feed == null ? feedCodes.size() : feed;
             Integer route = ride.routeId == null ? null : routeCodes.get(ride.routeId);
             ride.route = route == null ? routeCodes.size() : route;
-            ride.fares = faresForRoute(ride.routeId);
+            ride.fares = faresByRouteAndFeedSlot[ride.route][ride.feed + 1];
             ride.boardZoneCode = zoneCode(ride.boardZone);
             ride.alightZoneCode = zoneCode(ride.alightZone);
             ride.zones = new BitSet();
@@ -563,6 +643,7 @@ public class GtfsFareRulesCalculator extends InRoutingFareCalculator {
         int singleRidePrice (Ride ride, GtfsFareRulesCalculator calculator) {
             int best = cheapestFare(Collections.singletonList(ride), 0, 0);
             if (best != Integer.MAX_VALUE) return best;
+            if (ride.defaultPrice >= 0) return ride.defaultPrice;
             Double fallback = calculator.defaultFareByRoute.isEmpty() ? null : calculator.defaultFareByRoute.get(
                     ride.feedId == null ? ride.routeId : ride.feedId + ":" + ride.routeId);
             if (fallback == null) fallback = calculator.defaultFareByAgency.get(ride.agencyId);
