@@ -523,7 +523,7 @@ function selectRoute (index) {
   map.getSource("route").setData({ type: "FeatureCollection", features });
   emphasiseRoute(true);
   const b = bbox([[features.filter((f) => f.geometry.type === "LineString").flatMap((f) => f.geometry.coordinates)]]);
-  if (b) map.fitBounds(b, { padding: 60, maxZoom: 15 });
+  if (b) map.fitBounds(b, { padding: { top: 120, bottom: 60, left: 60, right: 60 }, maxZoom: 15 });  // clear of the mode bar
 }
 
 // While a route is shown, fade the isochrones so the route stands out.

@@ -62,7 +62,6 @@ td.barcell { width: 40%; }
 .swatch { display: inline-block; width: 14px; height: 10px; }
 .swatch.gained { background: #4671B7; opacity: 0.6; }
 .swatch.reached { background: #EE7D2F; opacity: 0.6; }
-.swatch.gained { margin-left: 8px; }
 #stats td.gain { color: #2D4EA2; }
 td .minibar { height: 8px; background: var(--orange-light); }
 tr.selected td { font-weight: bold; }
